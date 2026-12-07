@@ -69,6 +69,17 @@ check("watch interval only", watchArgs("5", nil), "5\tfalse")
 check("watch no args", watchArgs(nil, nil), "nil\tfalse")
 check("watch bad interval", watchArgs("abc", nil), "nil\tfalse")
 
+-- doctor --json: escaping, counts and a stable schema for the control panel.
+local doc, docFails = lib.doctor_json({
+	{ label = "steam root", value = "/home/x", state = "ok" },
+	{ label = 'quote " and \\ slash', value = "line1\nline2\tend", state = "warn" },
+	{ label = "core", value = "not loaded", state = "fail" },
+})
+check("doctor fail count", docFails, 1)
+local wantDoc = [==[{"schema":1,"fails":1,"warns":1,"checks":[{"label":"steam root","value":"/home/x","state":"ok"},{"label":"quote \" and \\ slash","value":"line1\nline2\tend","state":"warn"},{"label":"core","value":"not loaded","state":"fail"}]}]==]
+check("doctor json escaping", doc, wantDoc)
+check("doctor empty", lib.doctor_json({}), '{"schema":1,"fails":0,"warns":0,"checks":[]}')
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)

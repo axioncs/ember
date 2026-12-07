@@ -411,18 +411,11 @@ local function cloudRemotePath()
 	return prefix .. cloudRemoteFolder()
 end
 
-local function cmdDoctor()
-	local fails, warns = 0, 0
+local function collectDoctor()
+	local rows = {}
 	local function line(label, value, state)
-		local tag = ""
-		if state == "ok" then tag = "ok"
-		elseif state == "warn" then tag = "WARN"; warns = warns + 1
-		elseif state == "fail" then tag = "FAIL"; fails = fails + 1
-		elseif state == "info" then tag = "" end
-		print(string.format("  %-17s %-46s %s", label, value, tag))
+		table.insert(rows, { label = label, value = value, state = state or "info" })
 	end
-
-	print("ember doctor\n")
 
 	local root = steamRoot()
 	if isDir(root .. "/config") then
@@ -636,6 +629,49 @@ local function cmdDoctor()
 		end
 	end
 
+	return rows
+end
+
+local function jsonString(value)
+	local bs = string.char(92)
+	local s = tostring(value or "")
+	s = s:gsub(bs, bs .. bs):gsub('"', bs .. '"'):gsub("\n", bs .. "n"):gsub("\r", bs .. "r"):gsub("	", bs .. "t")
+	return '"' .. s .. '"'
+end
+
+local function doctorJson(rows)
+	local fails, warns = 0, 0
+	local parts = {}
+	for _, row in ipairs(rows) do
+		if row.state == "fail" then fails = fails + 1
+		elseif row.state == "warn" then warns = warns + 1 end
+		parts[#parts + 1] = string.format('{"label":%s,"value":%s,"state":%s}',
+			jsonString(row.label), jsonString(row.value), jsonString(row.state or "info"))
+	end
+	return string.format('{"schema":1,"fails":%d,"warns":%d,"checks":[%s]}',
+		fails, warns, table.concat(parts, ",")), fails
+end
+
+local function cmdDoctor(jsonMode)
+	local rows = collectDoctor()
+	local json = doctorJson(rows)
+
+	if jsonMode then
+		print(json)
+		return json:find('"fails":0', 1, true) and 0 or 1
+	end
+
+	local fails, warns = 0, 0
+	for _, row in ipairs(rows) do
+		if row.state == "fail" then fails = fails + 1
+		elseif row.state == "warn" then warns = warns + 1 end
+	end
+
+	local tags = { ok = "ok", warn = "WARN", fail = "FAIL", info = "" }
+	print("ember doctor\n")
+	for _, row in ipairs(rows) do
+		print(string.format("  %-17s %-46s %s", row.label, row.value, tags[row.state] or ""))
+	end
 	print("")
 	if fails > 0 then
 		print(string.format("%d failure(s), %d warning(s)", fails, warns))
@@ -1718,7 +1754,7 @@ ember — Steam library tooling
   ember status                       show client, store and depotcache state
   ember ui [status|attach|watch [seconds] [--quiet]]  CDP endpoint and agent
   ember cloud <push|pull|status>     sync saves to your own storage (rclone)
-  ember doctor                       check the whole stack and say what is wrong
+  ember doctor [--json]             check the whole stack (JSON for tooling)
   ember update [--check]             update to the latest release
   ember uninstall                    remove ember itself, apps and all
 
@@ -1732,6 +1768,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		parse_debug_port = parseDebugPort,
 		parse_targets = parseTargets,
 		parse_ui_args = parseWatchArgs,
+		doctor_json = doctorJson,
 	}
 end
 
@@ -1748,7 +1785,7 @@ elseif command == "list" then
 elseif command == "status" then
 	os.exit(cmdStatus())
 elseif command == "doctor" then
-	os.exit(cmdDoctor())
+	os.exit(cmdDoctor(arg[2] == "--json"))
 elseif command == "update" then
 	os.exit(cmdUpdate(arg[2] == "--check"))
 elseif command == "ui" then
