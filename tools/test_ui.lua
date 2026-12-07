@@ -80,6 +80,18 @@ local wantDoc = [==[{"schema":1,"fails":1,"warns":1,"checks":[{"label":"steam ro
 check("doctor json escaping", doc, wantDoc)
 check("doctor empty", lib.doctor_json({}), '{"schema":1,"fails":0,"warns":0,"checks":[]}')
 
+-- A sync must not publish an older change number on either side.
+local function cnList(t) return table.concat(t, "|") end
+local oldLocal = { ["10/20"] = 5, ["10/21"] = 7, ["11/20"] = 3 }
+local newRemote = { ["10/20"] = 8, ["10/21"] = 7, ["99/20"] = 99 }
+check("push refuses a newer remote", cnList(lib.cn_regressions(oldLocal, newRemote, "push")),
+	"10/20 local=5 remote=8")
+check("pull allows a newer remote", cnList(lib.cn_regressions(oldLocal, newRemote, "pull")), "")
+check("pull refuses a newer local", cnList(lib.cn_regressions(newRemote, oldLocal, "pull")),
+	"10/20 local=8 remote=5")
+check("push allows a newer local", cnList(lib.cn_regressions(newRemote, oldLocal, "push")), "")
+check("missing cn on one side is not a comparison", cnList(lib.cn_regressions({ ["1/2"] = 9 }, {}, "push")), "")
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)

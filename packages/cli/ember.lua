@@ -1119,6 +1119,76 @@ local function cloudAccountsAt(path)
 	return found
 end
 
+-- Change numbers are per (account, app). A plain rclone sync makes one side
+-- identical to the other, including a *lower* `cn` when the other machine has
+-- already published a newer batch. Compare before syncing; the core's own
+-- guarded setter cannot see the remote.
+local function cloudCNMapLocal()
+	local map = {}
+	local root = cloudRoot()
+	for account in sh("ls -1 '" .. root .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+		if account:match("^%d+$") then
+			local accountPath = root .. "/" .. account
+			for app in sh("ls -1 '" .. accountPath .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+				if app:match("^%d+$") then
+					local key = account .. "/" .. app
+					local raw = readFile(accountPath .. "/" .. app .. "/cn")
+					local n = raw and trim(raw):match("^%d+$")
+					map[key] = tonumber(n or "0") or 0
+				end
+			end
+		end
+	end
+	return map
+end
+
+local function cloudCNMapRemote(dst)
+	local map = {}
+	local listing = trim(sh("rclone lsf -R --files-only --format p '" .. dst .. "' 2>/dev/null"))
+	local keys = {}
+	for line in listing:gmatch("([^\n]+)") do
+		local account, app = line:match("^(%d+)/(%d+)/cn$")
+		if account then table.insert(keys, account .. "/" .. app) end
+	end
+	table.sort(keys)
+	for _, key in ipairs(keys) do
+		local raw = trim(sh("rclone cat '" .. dst .. key .. "' 2>/dev/null"))
+		local n = raw:match("^%d+$")
+		map[key] = tonumber(n or "0") or 0
+	end
+	return map
+end
+
+-- Pure so it can be tested without rclone: only apps present on both sides can
+-- regress. The direction names the side that would be overwritten.
+local function cnRegressions(localMap, remoteMap, direction)
+	local bad = {}
+	for key, localCN in pairs(localMap) do
+		local remoteCN = remoteMap[key]
+		if remoteCN ~= nil then
+			local badPush = direction == "push" and remoteCN > localCN
+			local badPull = direction == "pull" and localCN > remoteCN
+			if badPush or badPull then
+				table.insert(bad, string.format("%s local=%d remote=%d", key, localCN, remoteCN))
+			end
+		end
+	end
+	table.sort(bad)
+	return bad
+end
+
+local function refuseCNRegression(bad, direction)
+	if #bad == 0 then return false end
+	io.stderr:write("ember: refusing cloud " .. direction .. ": the change number would go backwards\n")
+	for _, item in ipairs(bad) do io.stderr:write("ember:   " .. item .. "\n") end
+	if direction == "push" then
+		io.stderr:write("ember: the remote is newer for these apps - run `ember cloud pull` first\n")
+	else
+		io.stderr:write("ember: this machine is newer for these apps - run `ember cloud push` first\n")
+	end
+	return true
+end
+
 local function cmdCloudPush()
 	if not cloudReady(true) then return 1 end
 	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
@@ -1152,6 +1222,10 @@ local function cmdCloudPush()
 		end
 	end
 
+	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(dst), "push"), "push") then
+		return 1
+	end
+
 	print("pushing " .. src .. " -> " .. dst)
 	local pipe = io.popen("rclone sync --stats-one-line '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
@@ -1163,6 +1237,9 @@ end
 local function cmdCloudPull()
 	if not cloudReady(false) then return 1 end
 	local src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
+	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(src), "pull"), "pull") then
+		return 1
+	end
 	print("pulling " .. src .. " -> " .. dst)
 	local pipe = io.popen("rclone sync --stats-one-line '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
@@ -1769,6 +1846,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		parse_targets = parseTargets,
 		parse_ui_args = parseWatchArgs,
 		doctor_json = doctorJson,
+		cn_regressions = cnRegressions,
 	}
 end
 
