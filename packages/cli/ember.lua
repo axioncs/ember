@@ -1643,11 +1643,19 @@ local function cmdUIWatch(interval, quiet)
 	return 0
 end
 
-local function cmdUI(sub, arg2)
+-- Parsed separately so both the agent and the CLI test can exercise it: the
+-- old form read an undefined global `arg3`, so `ember ui watch 5 --quiet`
+-- silently dropped the quiet flag.
+local function parseWatchArgs(arg2, arg3)
+	local quiet = (arg2 == "--quiet") or (arg3 == "--quiet")
+	local seconds = tonumber(arg2) or (arg3 and tonumber(arg3))
+	return seconds, quiet
+end
+
+local function cmdUI(sub, arg2, arg3)
 	if sub == "attach" then return cmdUIAttach(arg2) end
 	if sub == "watch" then
-		local quiet = (arg2 == "--quiet") or (arg3 == "--quiet")
-		local seconds = tonumber(arg2) or (arg3 and tonumber(arg3))
+		local seconds, quiet = parseWatchArgs(arg2, arg3)
 		return cmdUIWatch(seconds, quiet)
 	end
 	if sub ~= nil and sub ~= "status" then
@@ -1700,7 +1708,7 @@ local function cmdUI(sub, arg2)
 end
 
 local function usage()
-	print([[
+	print([=[
 ember — Steam library tooling
 
   ember import <file.lua|file.zip>   import a script or a manifest archive
@@ -1708,19 +1716,23 @@ ember — Steam library tooling
   ember remove all                   drop every imported app (keeps ember)
   ember list                         show imported scripts and stored manifests
   ember status                       show client, store and depotcache state
-  ember ui [status]                  show the store-page injection endpoint
+  ember ui [status|attach|watch [seconds] [--quiet]]  CDP endpoint and agent
   ember cloud <push|pull|status>     sync saves to your own storage (rclone)
   ember doctor                       check the whole stack and say what is wrong
   ember update [--check]             update to the latest release
   ember uninstall                    remove ember itself, apps and all
 
   Apps the account owns are never touched by remove or remove all.
-]])
+]=])
 end
 
 -- Tests load this file for its parsers instead of running a command.
 if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
-	return { parse_debug_port = parseDebugPort, parse_targets = parseTargets }
+	return {
+		parse_debug_port = parseDebugPort,
+		parse_targets = parseTargets,
+		parse_ui_args = parseWatchArgs,
+	}
 end
 
 local command = arg[1]
@@ -1740,7 +1752,7 @@ elseif command == "doctor" then
 elseif command == "update" then
 	os.exit(cmdUpdate(arg[2] == "--check"))
 elseif command == "ui" then
-	os.exit(cmdUI(arg[2], arg[3]))
+	os.exit(cmdUI(arg[2], arg[3], arg[4]))
 elseif command == "cloud" then
 	local sub = arg[2]
 	if sub == "setup" then os.exit(cmdCloudSetup())

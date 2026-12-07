@@ -57,6 +57,18 @@ check("empty body", #lib.parse_targets(""), 0)
 check("error body", #lib.parse_targets('{"error":"not found"}'), 0)
 check("nil body", #lib.parse_targets(nil), 0)
 
+-- ui watch argument parsing: both flag positions, and the interval in either.
+local function watchArgs(a, b)
+	local seconds, quiet = lib.parse_ui_args(a, b)
+	return tostring(seconds) .. "	" .. tostring(quiet)
+end
+check("watch interval then quiet", watchArgs("5", "--quiet"), "5\ttrue")
+check("watch quiet then interval", watchArgs("--quiet", "5"), "5\ttrue")
+check("watch quiet only", watchArgs("--quiet", nil), "nil\ttrue")
+check("watch interval only", watchArgs("5", nil), "5\tfalse")
+check("watch no args", watchArgs(nil, nil), "nil\tfalse")
+check("watch bad interval", watchArgs("abc", nil), "nil\tfalse")
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)
