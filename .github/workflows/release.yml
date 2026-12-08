@@ -52,6 +52,15 @@ jobs:
         if: ${{ !contains(github.ref_name, '-beta') }}
         run: |
           set -eu
+          case "${GITHUB_REF_NAME}" in
+            *-beta*) expected=beta ;;
+            *) expected=stable ;;
+          esac
+          actual=$(sed -n 's/.*"channel":"\([^"]*\)".*/\1/p' dist/ember-manifest.json)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::manifest channel $actual does not match tag ${GITHUB_REF_NAME}"
+            exit 1
+          fi
           artifact="dist/ember-${GITHUB_REF_NAME}-x86_64-linux.tar.gz"
           if [ -f "$artifact.sha256" ]; then
             actual="$(cut -d' ' -f1 "$artifact.sha256")"
@@ -66,10 +75,17 @@ jobs:
             exit 1
           fi
 
+      - name: extract release notes
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          awk -v t="## $tag" 'index($0,t)==1 {p=1; next} p && /^## / {exit} p {print}' CHANGELOG.md > dist/notes.md
+          if [ ! -s dist/notes.md ]; then printf 'Release %s\n' "$tag" > dist/notes.md; fi
+
       - name: publish
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ contains(github.ref_name, '-beta') }}
+          body_path: dist/notes.md
           files: |
             dist/*.tar.gz
             dist/*.sha256

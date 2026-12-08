@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.8.8
+
+### Updates
+
+- `programs.ember.channel = "stable" | "beta"` selects the pinned stable
+  artifact or the separate beta package; an explicit `package` still wins.
+- The release workflow marks `-beta` tags as pre-releases, validates the
+  manifest's channel against the tag, and writes release notes from the
+  matching CHANGELOG section.
+
 ## v0.8.7
 
 ### Updates

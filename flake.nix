@@ -45,12 +45,12 @@
       # source in that window — slower, but it cannot install the wrong
       # library. Set the block immediately after each tag, with the hash the
       # release workflow printed.
-      coreRelease = {
-        version = "0.8.7";
-        url =
-          "https://github.com/axioncs/ember/releases/download/v0.8.7/ember-v0.8.7-x86_64-linux.tar.gz";
-        sha256 = "8ab19d3025e07fe677e2c6578aa34bb255a0e3805fda25444d516df15dcd25b2";
-      };
+      coreRelease = null;
+
+      # Beta artifact. Kept separate from the stable pin: the module's
+      # `channel` option selects it, and a beta tag never disturbs stable
+      # consumers. null means build the current ember-core input.
+      coreReleaseBeta = null;
     in
     {
       packages = forAllSystems (
@@ -69,10 +69,18 @@
                 release = coreRelease;
               };
 
+          coreBeta =
+            if coreReleaseBeta == null then
+              coreSource
+            else
+              pkgs.callPackage ./packages/core {
+                release = coreReleaseBeta;
+              };
+
           cdp = pkgs.callPackage ./packages/cdp { };
         in
         {
-          inherit coreSource cdp;
+          inherit coreSource coreBeta cdp;
 
           # What the module installs by default: the prebuilt artifact, which a
           # rebuild downloads instead of compiling. Set `coreRelease` to null to
@@ -100,7 +108,7 @@
       checks = forAllSystems (pkgs: {
         cloudstorePut = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cloudstore-put";
-          version = "0.8.7";
+          version = "0.8.8";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake
@@ -111,7 +119,7 @@
         };
         stplugin = pkgs.stdenv.mkDerivation {
           pname = "ember-test-stplugin";
-          version = "0.8.7";
+          version = "0.8.8";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake

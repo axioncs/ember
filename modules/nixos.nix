@@ -82,10 +82,24 @@ in
   options.programs.ember = {
     enable = lib.mkEnableOption "ember Steam library tooling";
 
+    channel = lib.mkOption {
+      type = lib.types.enum [ "stable" "beta" ];
+      default = "stable";
+      description = ''
+        Release channel the module installs. `stable` uses the pinned published
+        artifact; `beta` uses the separate beta pin (or a source build while no
+        beta artifact is pinned). An explicit `package` overrides both.
+      '';
+    };
+
     package = lib.mkOption {
       type = lib.types.package;
-      default = self.packages.${pkgs.stdenv.hostPlatform.system}.core;
-      defaultText = lib.literalExpression "ember.packages.\${system}.core";
+      default =
+        if cfg.channel == "beta" then
+          self.packages.${pkgs.stdenv.hostPlatform.system}.coreBeta
+        else
+          self.packages.${pkgs.stdenv.hostPlatform.system}.core;
+      defaultText = lib.literalExpression "ember.packages.\${system}.core (or .coreBeta for channel = \"beta\")";
       description = "ember core audit library.";
     };
 
