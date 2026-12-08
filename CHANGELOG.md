@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.9.0-beta.1
+
+### Control panel (beta)
+
+- `ember ui watch` now injects a control panel into Steam's shell: a menubar
+  button and an overlay with Status, Config, Cloud saves and About tabs.
+- Config edits write `config.yaml`; status renders `doctor --json`; the cloud
+  tab exposes status, conflicts and a dry-run blob sweep; About shows installed
+  and latest versions, saves a scrubbed log bundle, and loads CSS themes from
+  `~/.config/ember/themes/`.
+- Commands travel through a token-gated localStorage queue; the page never gets
+  a shell, a path or the CDP connection. Unknown commands are refused.
+- Keyboard: Escape closes, Tab moves focus; labels are localized EN/PT-BR.
+
 ## v0.8.8
 
 ### Updates

@@ -59,6 +59,15 @@ jobs:
           sudo apt-get install -y lua5.4
           sh tools/test_logs_save.sh
 
+      - name: control panel tests
+        run: |
+          sudo apt-get install -y lua5.4
+          node --check packages/cdp/panel.js
+          tmp=$(mktemp -d)
+          mkdir -p "$tmp/ember"
+          printf 'Cloud: yes\n' > "$tmp/ember/config.yaml"
+          XDG_CONFIG_HOME="$tmp" EMBER_CLI_LIBRARY_ONLY=1 lua5.4 tools/test_panel.lua packages/cli/ember.lua
+
   core:
     runs-on: ubuntu-latest
     steps:

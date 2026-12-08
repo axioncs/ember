@@ -5,7 +5,7 @@
 
 stdenv.mkDerivation {
   pname = "ember-cdp";
-  version = "0.8.8";
+  version = "0.9.0-beta.1";
 
   src = ./.;
   dontConfigure = true;
@@ -20,6 +20,7 @@ stdenv.mkDerivation {
     runHook preInstall
     install -Dm755 ember-cdpd $out/bin/ember-cdpd
     install -Dm644 badge.js $out/share/ember/badge.js
+    install -Dm644 panel.js $out/share/ember/panel.js
     runHook postInstall
   '';
 

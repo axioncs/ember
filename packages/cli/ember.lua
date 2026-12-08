@@ -2121,6 +2121,148 @@ end
 
 local function releaseAgent(dir) ok("rm -rf '" .. dir .. "'") end
 
+local function panelAsset()
+	local override = os.getenv("EMBER_PANEL")
+	if override and override ~= "" and isFile(override) then return override end
+	for _, candidate in ipairs({
+		scriptDir() .. "/panel.js",
+		dataDir() .. "/panel.js",
+		home() .. "/.local/share/ember/panel.js",
+		"packages/cdp/panel.js",
+	}) do
+		if isFile(candidate) then return candidate end
+	end
+	return nil
+end
+
+local function uiToken()
+	local raw = trim(sh("od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \\n'"))
+	if #raw == 32 and raw:match("^[0-9a-f]+$") then return raw end
+	return string.format("%08x%08x", os.time(), math.random(0x7fffffff))
+end
+
+local function panelField(raw, name)
+	return (raw or ""):match('"' .. name .. '"%s*:%s*"([^"]*)"')
+end
+
+local function readConfigMap()
+	local map = {}
+	local content = readFile(configDir() .. "/config.yaml")
+	if not content then return map end
+	for line in content:gmatch("([^\n]+)") do
+		local key, value = line:match("^(%w[%w_]*):%s*(.-)%s*$")
+		if key then map[key] = value end
+	end
+	return map
+end
+
+local function writeConfigValue(key, value)
+	if not key or not key:match("^%w[%w_]*$") then return false, "invalid key" end
+	if value:find("[\r\n]") then return false, "invalid value" end
+	local path = configDir() .. "/config.yaml"
+	local content = readFile(path)
+	if not content then return false, "config.yaml is missing" end
+
+	local found, out = false, {}
+	for line in (content .. "\n"):gmatch("([^\n]*)\n") do
+		if line:match("^" .. key .. ":") then
+			found = true
+			table.insert(out, key .. ": " .. value)
+		else
+			table.insert(out, line)
+		end
+	end
+	if not found then table.insert(out, key .. ": " .. value) end
+
+	local f = io.open(path, "w")
+	if not f then return false, "cannot write config.yaml" end
+	f:write(table.concat(out, "\n"))
+	f:close()
+	return true
+end
+
+local function encodeConfig(map)
+	local parts = {}
+	local keys = {}
+	for key in pairs(map) do table.insert(keys, key) end
+	table.sort(keys)
+	for _, key in ipairs(keys) do
+		table.insert(parts, jsonString(key) .. ":" .. jsonString(map[key]))
+	end
+	return "{" .. table.concat(parts, ",") .. "}"
+end
+
+local function selfCli()
+	local candidate = scriptDir() .. "/../../bin/ember"
+	if isFile(candidate) then return candidate end
+	return "ember"
+end
+
+-- Commands the page is allowed to ask for. Everything is executed by the CLI
+-- on the host; the page never gets a shell, a path or a token.
+local function handlePanelCommand(fn, raw, channel)
+	if fn == "status" then
+		local json = doctorJson(collectDoctor())
+		return string.format('{"ok":true,"doctor":%s}', json)
+	elseif fn == "config.get" then
+		return '{"ok":true,"config":' .. encodeConfig(readConfigMap()) .. "}"
+	elseif fn == "config.set" then
+		local key = panelField(raw, "key")
+		local value = panelField(raw, "value")
+		local done, err = writeConfigValue(key, value)
+		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(err or "saved"))
+	elseif fn == "cloud.status" then
+		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' cloud status 2>&1"))))
+	elseif fn == "cloud.conflicts" then
+		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' cloud conflicts 2>&1"))))
+	elseif fn == "cloud.gc" then
+		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' cloud gc 2>&1"))))
+	elseif fn == "logs.save" then
+		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' logs save 2>&1"))))
+	elseif fn == "themes" then
+		local names = {}
+		for name in sh("ls -1 '" .. configDir() .. "/themes' 2>/dev/null"):gmatch("([^\n]+)") do
+			if name:match("%.css$") then table.insert(names, name:gsub("%.css$", "")) end
+		end
+		table.sort(names)
+		local parts = {}
+		for _, name in ipairs(names) do table.insert(parts, jsonString(name)) end
+		return '{"ok":true,"themes":[' .. table.concat(parts, ",") .. "]}"
+	elseif fn == "theme.get" then
+		local name = panelField(raw, "name")
+		if not name or not name:match("^[%w%-_]+$") then
+			return '{"ok":false,"text":"invalid theme"}'
+		end
+		local css = readFile(configDir() .. "/themes/" .. name .. ".css")
+		if not css then return '{"ok":false,"text":"theme not found"}' end
+		return string.format('{"ok":true,"css":%s}', jsonString(css))
+	elseif fn == "update.check" then
+		local chosen = channel == "beta" and "beta" or "stable"
+		local release = latestRelease(chosen)
+		return string.format('{"ok":true,"installed":%s,"latest":%s,"channel":%s}',
+			jsonString(installedVersion()), jsonString(release and release.tag or ""), jsonString(chosen))
+	end
+	return '{"ok":false,"text":"unknown command"}'
+end
+
+local function panelQueueSource()
+	return [[(function(){var q=[];try{q=JSON.parse(localStorage.getItem('ember_queue')||'[]')}catch(e){}
+localStorage.setItem('ember_queue','[]');return JSON.stringify(q)})()]]
+end
+
+local function panelResultSource(id, payload)
+	return string.format(
+		[[(function(){var m={};try{m=JSON.parse(localStorage.getItem('ember_results')||'{}')}catch(e){}
+m[%s]=%s;localStorage.setItem('ember_results',JSON.stringify(m));return 'ok'})()]],
+		jsonString(id), payload)
+end
+
+local function buildPanelSource(asset, token)
+	local template = readFile(asset)
+	if not template then return nil end
+	return (template:gsub("__EMBER_TOKEN__", token))
+end
+
 local function buildBadgeSource(asset, appid, tierJson)
 	local template = readFile(asset)
 	if not template then return nil end
@@ -2194,6 +2336,17 @@ local function cmdUIWatch(interval, quiet)
 		releaseAgent(lock)
 		return 1
 	end
+	local panel = panelAsset()
+	local token = uiToken()
+	local panelSource = panel and buildPanelSource(panel, token)
+	local channel = os.getenv("EMBER_CHANNEL") or "stable"
+	local flags = readFile(dataDir() .. "/install-flags")
+	if flags and flags:find("--channel beta", 1, true) then channel = "beta" end
+	if panelSource then
+		agentLog("panel.js loaded from " .. panel)
+	else
+		agentLog("panel.js missing; control panel disabled")
+	end
 	agentLog("started pid " .. (selfPid() or "?") .. ", every " .. interval .. "s")
 	if not quiet then print("ember ui: watching store pages every " .. interval .. "s") end
 
@@ -2230,6 +2383,25 @@ local function cmdUIWatch(interval, quiet)
 					local result = evaluateSource(target.ws, source)
 					if result and not result:match("^keep") and not quiet then
 						print(("app %s: %s"):format(appid, result))
+					end
+				end
+			end
+		end
+
+		if panelSource then
+			for _, target in ipairs(parseTargets(body)) do
+				if target.title == "Steam" and target.ws then
+					evaluateSource(target.ws, panelSource)
+					local queued = evaluateSource(target.ws, panelQueueSource())
+					if queued and queued ~= "" and queued ~= "[]" then
+						for object in queued:gmatch("{.-}") do
+							local id = panelField(object, "id")
+							local fn = panelField(object, "fn")
+							if id and panelField(object, "token") == token then
+								local payload = handlePanelCommand(fn, object, channel)
+								evaluateSource(target.ws, panelResultSource(id, payload))
+							end
+						end
 					end
 				end
 			end
@@ -2339,6 +2511,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		cloud_parse_manifest = parseCloudManifest,
 		cloud_divergences = cloudDivergences,
 		parse_release_manifest = parseReleaseManifest,
+		panel_command = handlePanelCommand,
 	}
 end
 

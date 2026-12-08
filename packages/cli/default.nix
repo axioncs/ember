@@ -12,7 +12,7 @@
 }:
 stdenv.mkDerivation {
   pname = "ember-cli";
-  version = "0.8.8";
+  version = "0.9.0-beta.1";
 
   src = ./.;
 
@@ -28,6 +28,7 @@ stdenv.mkDerivation {
     # that always works.
     install -m755 ${cdp}/bin/ember-cdpd $out/share/ember/ember-cdpd
     install -m644 ${cdp}/share/ember/badge.js $out/share/ember/badge.js
+    install -m644 ${cdp}/share/ember/panel.js $out/share/ember/panel.js
     makeWrapper ${lua5_4}/bin/lua $out/bin/ember \
       --add-flags "$out/share/ember/ember.lua" \
       --prefix PATH : ${lib.makeBinPath [ unzip curl rclone coreutils procps ]}

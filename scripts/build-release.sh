@@ -97,6 +97,7 @@ fi
 # core rewrites the webhelper's own exec arguments, so no preload shim ships.
 ${CC:-cc} -std=gnu11 -O2 -Wall -Wextra -o "$stage/ember-cdpd" "$root/packages/cdp/ember-cdpd.c"
 install -m644 "$root/packages/cdp/badge.js" "$stage/badge.js"
+install -m644 "$root/packages/cdp/panel.js" "$stage/panel.js"
 
 # Deterministic archive: mtimes, uid/gid, order and gzip header are all fixed,
 # so rebuilding the same source tree yields the same bytes. Without this the

@@ -113,7 +113,7 @@
       checks = forAllSystems (pkgs: {
         cloudstorePut = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cloudstore-put";
-          version = "0.8.8";
+          version = "0.9.0-beta.1";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake
@@ -124,7 +124,7 @@
         };
         stplugin = pkgs.stdenv.mkDerivation {
           pname = "ember-test-stplugin";
-          version = "0.8.8";
+          version = "0.9.0-beta.1";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake

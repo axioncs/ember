@@ -215,6 +215,7 @@ PartOf=graphical-session.target
 [Service]
 Type=simple
 ExecStart=$BIN_DIR/ember ui watch --quiet
+Environment=EMBER_CHANNEL=$EMBER_CHANNEL
 Restart=on-failure
 RestartSec=5
 Nice=10
@@ -248,7 +249,7 @@ if [ "$UNINSTALL" = 1 ]; then
 	remove_user_units
 	rm -f "$DATA_DIR/ember-core.so" "$DATA_DIR/ember-library-inject.so" \
 		"$DATA_DIR/ember.lua" "$DATA_DIR/VERSION"
-	rm -f "$DATA_DIR/ember-cdpd" "$DATA_DIR/badge.js"
+	rm -f "$DATA_DIR/ember-cdpd" "$DATA_DIR/badge.js" "$DATA_DIR/panel.js"
 	rm -f "$DATA_DIR/install-flags"
 	rm -f "$BIN_DIR/steam-ember" "$BIN_DIR/ember"
 	rmdir "$DATA_DIR" 2>/dev/null || true
@@ -394,6 +395,7 @@ install -m644 "$stage/VERSION" "$DATA_DIR/VERSION"
 
 [ -f "$stage/ember-cdpd" ] && install -m755 "$stage/ember-cdpd" "$DATA_DIR/ember-cdpd"
 [ -f "$stage/badge.js" ] && install -m644 "$stage/badge.js" "$DATA_DIR/badge.js"
+[ -f "$stage/panel.js" ] && install -m644 "$stage/panel.js" "$DATA_DIR/panel.js"
 
 cat > "$BIN_DIR/ember" <<EOF
 #!/bin/sh

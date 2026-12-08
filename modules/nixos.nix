@@ -235,6 +235,7 @@ in
 
       serviceConfig = {
         ExecStart = "${cfg.cli}/bin/ember ui watch --quiet";
+        Environment = [ "EMBER_CHANNEL=${cfg.channel}" ];
         Restart = "on-failure";
         RestartSec = 5;
         Nice = 10;
