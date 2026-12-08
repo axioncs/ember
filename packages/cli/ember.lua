@@ -2351,15 +2351,20 @@ local function cmdUIWatch(interval, quiet)
 	if not quiet then print("ember ui: watching store pages every " .. interval .. "s") end
 
 	local tiers = {}
-	local seen_client, idle = false, 0
+	local seen_client, idle, gone = false, 0, 0
 	while true do
 		-- Started by the launcher, which runs before the client is up: give it a
-		-- grace window rather than exiting on the first empty check.
+		-- grace window rather than exiting on the first empty check. Once seen,
+		-- a client restart is normal (Steam re-execs on updates), so wait for it
+		-- to return instead of ending the service.
 		if ok("pgrep -f 'steamrt64/stea[m]' >/dev/null 2>&1") then
+			if gone > 0 then agentLog("client returned") end
 			seen_client = true
-			idle = 0
+			idle, gone = 0, 0
 		elseif seen_client then
-			break
+			gone = gone + 1
+			if gone == 1 then agentLog("client gone; waiting for it to return") end
+			if gone * interval > 600 then break end
 		else
 			idle = idle + 1
 			if idle * interval > 120 then break end

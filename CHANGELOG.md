@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.0-beta.2
+
+### Control panel
+
+- The UI agent now waits for Steam to return after a client restart instead of
+  exiting; a re-exec during startup no longer leaves the panel unloaded for the
+  rest of the session.
+
 ## v0.9.0-beta.1
 
 ### Control panel (beta)
