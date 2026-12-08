@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.8.6
+
+### Updates
+
+- The detached payload updater now follows the real release shape: it reads
+  `ember-manifest.json`, downloads the `tar.gz`, verifies its sha256 and
+  replaces `ember-core.so` and `ember-library-inject.so` only. It no longer
+  looks for the retired repos or a zip layout the release never published.
+- The dormant client-hash update check points at `axioncs/ember-core` instead
+  of a repository that does not exist.
+
 ## v0.8.5
 
 ### Updates
