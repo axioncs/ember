@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.0-beta.11
+
+### Control panel
+
+- Games import is chunked and staged on the host with progress, resume and
+  cancel, so archives beyond ~48 KiB import instead of vanishing into the
+  CDP reply-size ceiling. Import and remove results show the host's own
+  output, and Remove asks first.
+- Settings shell: icon sidebar, grouped Status checks, schema-driven Config
+  with per-field results, a Cloud pane with confirmed blob cleanup, and
+  About with both channels' latest versions and the bundled example theme.
+- Config writes are validated per key on the host (bool values, LogLevel
+  0-6, the known key set); refusals surface in the panel instead of a
+  false "Saved".
+- The CDP client's extracted evaluate value is sized from the reply length
+  instead of a fixed 64 KiB buffer that silently truncated large results.
+
+
 ## v0.9.0-beta.10
 
 ### Control panel
