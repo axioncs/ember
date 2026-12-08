@@ -2263,9 +2263,10 @@ local function handlePanelCommand(fn, raw, channel)
 	return '{"ok":false,"text":"unknown command"}'
 end
 
-local function panelQueueSource()
-	return [[(function(){var q=[];try{q=JSON.parse(localStorage.getItem('ember_queue')||'[]')}catch(e){}
-localStorage.setItem('ember_queue','[]');return JSON.stringify(q)})()]]
+local function panelQueueSource(token)
+	return string.format([[(function(){try{localStorage.setItem("ember_host_token",%s)}catch(e){}
+var q=[];try{q=JSON.parse(localStorage.getItem('ember_queue')||'[]')}catch(e){}
+localStorage.setItem('ember_queue','[]');return JSON.stringify(q)})()]], jsonString(token))
 end
 
 local function panelResultSource(id, payload)
@@ -2279,6 +2280,31 @@ local function buildPanelSource(asset, token)
 	local template = readFile(asset)
 	if not template then return nil end
 	return (template:gsub("__EMBER_TOKEN__", token))
+end
+
+-- Read-only data for the panel, pushed once per tick rather than requested
+-- through the page queue. Doctor and cloud are cached so the loop stays cheap.
+local panelCache = { at = 0, json = nil, release = nil, releaseAt = 0, cloud = "", cloudAt = 0 }
+local function panelData(channel)
+	local now = os.time()
+	if not panelCache.release or now - panelCache.releaseAt > 300 then
+		panelCache.release = latestRelease(channel)
+		panelCache.releaseAt = now
+	end
+	if now - panelCache.cloudAt > 30 then
+		panelCache.cloud = trim(sh("'" .. selfCli() .. "' cloud status 2>&1"))
+		panelCache.cloudAt = now
+	end
+	if not panelCache.json or now - panelCache.at > 5 then
+		panelCache.json = string.format(
+			'{"doctor":%s,"config":%s,"installed":%s,"latest":%s,"channel":%s,"cloud":%s}',
+			doctorJson(collectDoctor()), encodeConfig(readConfigMap()),
+			jsonString(installedVersion()),
+			jsonString(panelCache.release and panelCache.release.tag or ""),
+			jsonString(channel), jsonString(panelCache.cloud))
+		panelCache.at = now
+	end
+	return panelCache.json
 end
 
 local function buildBadgeSource(asset, appid, tierJson)
@@ -2415,7 +2441,8 @@ local function cmdUIWatch(interval, quiet)
 			for _, target in ipairs(parseTargets(body)) do
 				if target.title == "Steam" and target.ws then
 					evaluateSource(target.ws, panelSource)
-					local queued = evaluateSource(target.ws, panelQueueSource())
+					evaluateSource(target.ws, "window.__emberPush(" .. panelData(channel) .. ")")
+					local queued = evaluateSource(target.ws, panelQueueSource(token))
 					if queued and queued ~= "" and queued ~= "[]" then
 						for object in queued:gmatch("{.-}") do
 							local id = panelField(object, "id")

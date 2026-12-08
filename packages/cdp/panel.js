@@ -11,6 +11,19 @@
 	if (staleOverlay) staleOverlay.remove();
 	window.__emberPanelToken = TOKEN;
 	window.__emberPanelLoaded = true;
+	window.__emberData = window.__emberData || {};
+	window.__emberPush = function (data) {
+		if (!data || typeof data !== "object") return;
+		window.__emberData = data;
+		if (overlay) {
+			var active = overlay.querySelector(".ember-tab.active");
+			if (active && active.dataset.tab !== "config") select(active.dataset.tab);
+		}
+	};
+	try {
+		localStorage.removeItem("ember_queue");
+		localStorage.removeItem("ember_results");
+	} catch (e) {}
 
 	var KEY = "__ember_panel";
 	var seq = 0;
@@ -39,10 +52,10 @@
 
 	function send(fn, extra) {
 		return new Promise(function (resolve) {
-			var id = String(++seq);
+			var id = TOKEN + ":" + (++seq);
 			var q = [];
 			try { q = JSON.parse(localStorage.getItem("ember_queue") || "[]"); } catch (e) {}
-			var item = { id: id, token: TOKEN, fn: fn };
+			var item = { id: id, token: localStorage.getItem("ember_host_token") || TOKEN, fn: fn };
 			if (extra) for (var k in extra) item[k] = extra[k];
 			q.push(item);
 			localStorage.setItem("ember_queue", JSON.stringify(q));
@@ -208,28 +221,35 @@
 		select("status");
 	}
 
+	function paintStatus(main, d) {
+		main.textContent = "";
+		var toolbar = el("div", "ember-field");
+		var refresh = el("button", "ember-btn secondary", t("refresh"));
+		refresh.type = "button";
+		refresh.addEventListener("click", function () { renderStatus(main); });
+		toolbar.appendChild(refresh);
+		main.appendChild(toolbar);
+		main.appendChild(el("div", "ember-note",
+			String(d.fails) + " failure(s), " + String(d.warns) + " warning(s)"));
+		(d.checks || []).forEach(function (c) {
+			var row = el("div", "ember-row");
+			row.appendChild(el("span", "", c.label));
+			var v = el("span", c.state === "fail" ? "fail" : c.state === "warn" ? "warn" : "ok",
+				c.value + (c.state && c.state !== "info" ? " [" + c.state + "]" : ""));
+			row.appendChild(v);
+			main.appendChild(row);
+		});
+	}
+
 	function renderStatus(main) {
+		if (window.__emberData && window.__emberData.doctor) {
+			paintStatus(main, window.__emberData.doctor);
+			return;
+		}
 		main.appendChild(el("div", "ember-note", t("loading")));
 		send("status").then(function (res) {
-			main.textContent = "";
-			var toolbar = el("div", "ember-field");
-			var refresh = el("button", "ember-btn secondary", t("refresh"));
-			refresh.type = "button";
-			refresh.addEventListener("click", function () { renderStatus(main); });
-			toolbar.appendChild(refresh);
-			main.appendChild(toolbar);
-			if (!res || !res.doctor) { main.appendChild(el("div", "ember-note", t("noData"))); return; }
-			var d = res.doctor;
-			main.appendChild(el("div", "ember-note",
-				String(d.fails) + " failure(s), " + String(d.warns) + " warning(s)"));
-			(d.checks || []).forEach(function (c) {
-				var row = el("div", "ember-row");
-				row.appendChild(el("span", "", c.label));
-				var v = el("span", c.state === "fail" ? "fail" : c.state === "warn" ? "warn" : "ok",
-					c.value + (c.state && c.state !== "info" ? " [" + c.state + "]" : ""));
-				row.appendChild(v);
-				main.appendChild(row);
-			});
+			if (res && res.doctor) paintStatus(main, res.doctor);
+			else { main.textContent = ""; main.appendChild(el("div", "ember-note", t("noData"))); }
 		});
 	}
 
@@ -240,55 +260,60 @@
 		["Notifications", "bool"], ["LogLevel", "number"]
 	];
 
+	function paintConfig(main, cfg) {
+		main.textContent = "";
+		var inputs = {};
+		CONFIG_FIELDS.forEach(function (spec) {
+			var key = spec[0], kind = spec[1];
+			var row = el("div", "ember-field");
+			row.appendChild(el("label", "", key));
+			var input;
+			if (kind === "bool") {
+				input = el("select");
+				["yes", "no"].forEach(function (v) {
+					var o = el("option", "", v); o.value = v; input.appendChild(o);
+				});
+				input.value = /^(yes|true|1)$/i.test(cfg[key] || "no") ? "yes" : "no";
+			} else {
+				input = el("input");
+				input.type = kind === "number" ? "number" : "text";
+				input.value = cfg[key] || "";
+			}
+			input.dataset.key = key;
+			inputs[key] = input;
+			row.appendChild(input);
+			main.appendChild(row);
+		});
+		var bar = el("div", "ember-field");
+		var save = el("button", "ember-btn", t("save"));
+		save.type = "button";
+		save.addEventListener("click", function () {
+			var keys = Object.keys(inputs);
+			var chain = Promise.resolve();
+			keys.forEach(function (key) {
+				chain = chain.then(function () {
+					return send("config.set", { key: key, value: String(inputs[key].value) });
+				});
+			});
+			chain.then(function () { bar.querySelector(".ember-result").textContent = t("saved"); });
+		});
+		var result = el("span", "ember-result ember-note", "");
+		bar.appendChild(save);
+		bar.appendChild(result);
+		main.appendChild(bar);
+		main.appendChild(el("div", "ember-note",
+			"Changes are written to config.yaml; restart Wired Steam for keys the core reads at start."));
+	}
+
 	function renderConfig(main) {
+		if (window.__emberData && window.__emberData.config) {
+			paintConfig(main, window.__emberData.config);
+			return;
+		}
 		main.appendChild(el("div", "ember-note", t("loading")));
 		send("config.get").then(function (res) {
-			main.textContent = "";
-			if (!res || !res.config) { main.appendChild(el("div", "ember-note", t("noData"))); return; }
-			var cfg = res.config;
-			var inputs = {};
-			CONFIG_FIELDS.forEach(function (spec) {
-				var key = spec[0], kind = spec[1];
-				var row = el("div", "ember-field");
-				row.appendChild(el("label", "", key));
-				var input;
-				if (kind === "bool") {
-					input = el("select");
-					["yes", "no"].forEach(function (v) {
-						var o = el("option", "", v); o.value = v; input.appendChild(o);
-					});
-					input.value = /^(yes|true|1)$/i.test(cfg[key] || "no") ? "yes" : "no";
-				} else {
-					input = el("input");
-					input.type = kind === "number" ? "number" : "text";
-					input.value = cfg[key] || "";
-				}
-				input.dataset.key = key;
-				inputs[key] = input;
-				row.appendChild(input);
-				main.appendChild(row);
-			});
-			var bar = el("div", "ember-field");
-			var save = el("button", "ember-btn", t("save"));
-			save.type = "button";
-			save.addEventListener("click", function () {
-				var keys = Object.keys(inputs);
-				var chain = Promise.resolve();
-				keys.forEach(function (key) {
-					chain = chain.then(function () {
-						return send("config.set", { key: key, value: String(inputs[key].value) });
-					});
-				});
-				chain.then(function () {
-					bar.querySelector(".ember-result").textContent = t("saved");
-				});
-			});
-			var result = el("span", "ember-result ember-note", "");
-			bar.appendChild(save);
-			bar.appendChild(result);
-			main.appendChild(bar);
-			main.appendChild(el("div", "ember-note",
-				"Changes are written to config.yaml; restart Wired Steam for keys the core reads at start."));
+			if (res && res.config) paintConfig(main, res.config);
+			else { main.textContent = ""; main.appendChild(el("div", "ember-note", t("noData"))); }
 		});
 	}
 
@@ -313,50 +338,64 @@
 		bar.appendChild(button(t("conflicts"), "cloud.conflicts"));
 		bar.appendChild(button(t("gc"), "cloud.gc"));
 		main.appendChild(bar);
-		textPanel(main, "cloud.status");
+		if (window.__emberData && window.__emberData.cloud) {
+			var cached = el("pre", "ember-pre", window.__emberData.cloud);
+			main.appendChild(cached);
+		} else {
+			textPanel(main, "cloud.status");
+		}
+	}
+
+	function paintAbout(main, res) {
+		main.textContent = "";
+		[["channel", res.channel], ["installed", res.installed], ["latest", res.latest]].forEach(function (pair) {
+			var row = el("div", "ember-row");
+			row.appendChild(el("span", "", t(pair[0])));
+			row.appendChild(el("span", pair[0] === "latest" && pair[1] && pair[1] !== res.installed ? "warn" : "ok",
+				pair[1] || ""));
+			main.appendChild(row);
+		});
+		var bar = el("div", "ember-field");
+		var logs = el("button", "ember-btn secondary", t("logs"));
+		logs.type = "button";
+		logs.addEventListener("click", function () { bar.querySelector(".ember-result").textContent = t("loading"); textPanel(main, "logs.save"); });
+		bar.appendChild(logs);
+		bar.appendChild(el("span", "ember-result ember-note", ""));
+		main.appendChild(bar);
+
+		var themeRow = el("div", "ember-field");
+		themeRow.appendChild(el("label", "", t("theme")));
+		var sel = el("select");
+		var none = el("option", "", "default"); none.value = ""; sel.appendChild(none);
+		themeRow.appendChild(sel);
+		main.appendChild(themeRow);
+		var style = document.getElementById("ember-theme");
+		if (!style) {
+			style = el("style"); style.id = "ember-theme"; document.head.appendChild(style);
+		}
+		sel.addEventListener("change", function () {
+			if (!sel.value) { style.textContent = ""; return; }
+			send("theme.get", { name: sel.value }).then(function (r) {
+				if (r && r.ok) style.textContent = r.css || "";
+			});
+		});
+		send("themes").then(function (r) {
+			(r && r.themes || []).forEach(function (name) {
+				var o = el("option", "", name); o.value = name; sel.appendChild(o);
+			});
+		});
 	}
 
 	function renderAbout(main) {
+		var cached = window.__emberData;
+		if (cached && cached.installed) {
+			paintAbout(main, cached);
+			return;
+		}
 		main.appendChild(el("div", "ember-note", t("loading")));
 		send("update.check").then(function (res) {
-			main.textContent = "";
-			if (!res) { main.appendChild(el("div", "ember-note", t("noData"))); return; }
-			[["channel", res.channel], ["installed", res.installed], ["latest", res.latest]].forEach(function (pair) {
-				var row = el("div", "ember-row");
-				row.appendChild(el("span", "", t(pair[0])));
-				row.appendChild(el("span", pair[0] === "latest" && pair[1] && pair[1] !== res.installed ? "warn" : "ok",
-					pair[1] || ""));
-				main.appendChild(row);
-			});
-			var bar = el("div", "ember-field");
-			var logs = el("button", "ember-btn secondary", t("logs"));
-			logs.type = "button";
-			logs.addEventListener("click", function () { bar.querySelector(".ember-result").textContent = t("loading"); textPanel(main, "logs.save"); });
-			bar.appendChild(logs);
-			bar.appendChild(el("span", "ember-result ember-note", ""));
-			main.appendChild(bar);
-
-			var themeRow = el("div", "ember-field");
-			themeRow.appendChild(el("label", "", t("theme")));
-			var sel = el("select");
-			var none = el("option", "", "default"); none.value = ""; sel.appendChild(none);
-			themeRow.appendChild(sel);
-			main.appendChild(themeRow);
-			var style = document.getElementById("ember-theme");
-			if (!style) {
-				style = el("style"); style.id = "ember-theme"; document.head.appendChild(style);
-			}
-			sel.addEventListener("change", function () {
-				if (!sel.value) { style.textContent = ""; return; }
-				send("theme.get", { name: sel.value }).then(function (r) {
-					if (r && r.ok) style.textContent = r.css || "";
-				});
-			});
-			send("themes").then(function (r) {
-				(r && r.themes || []).forEach(function (name) {
-					var o = el("option", "", name); o.value = name; sel.appendChild(o);
-				});
-			});
+			if (res) paintAbout(main, res);
+			else { main.textContent = ""; main.appendChild(el("div", "ember-note", t("noData"))); }
 		});
 	}
 

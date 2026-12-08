@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.0-beta.7
+
+### Control panel
+
+- Read-only tabs are fed by host push: the agent sends doctor, config, version and
+  cloud status every few seconds, and the panel renders that instead of waiting on
+  a page request. This removes the stale-result race that left every tab on “No data”.
+- Panel request ids are namespaced by the session token and stale queue/results are
+  cleared on injection.
+
 ## v0.9.0-beta.6
 
 ### Control panel
