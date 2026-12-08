@@ -45,7 +45,12 @@
       # source in that window — slower, but it cannot install the wrong
       # library. Set the block immediately after each tag, with the hash the
       # release workflow printed.
-      coreRelease = null;
+      coreRelease = {
+        version = "0.8.5";
+        url =
+          "https://github.com/axioncs/ember/releases/download/v0.8.5/ember-v0.8.5-x86_64-linux.tar.gz";
+        sha256 = "c99a7fc2e57a38cef85a4e44266535d273b580f821a2515da9e453350a63f7b8";
+      };
     in
     {
       packages = forAllSystems (
