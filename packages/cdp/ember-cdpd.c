@@ -653,11 +653,13 @@ int main(int argc, char **argv)
 					fwrite(reply, 1, (size_t)n, stdout);
 					fputc('\n', stdout);
 				} else {
-					char value[65536];
-					if (json_value_after(reply, "value", value, sizeof value) == 0)
+					size_t value_cap = (size_t)n + 1;
+					char *value = malloc(value_cap);
+					if (value && json_value_after(reply, "value", value, value_cap) == 0)
 						printf("%s\n", value);
 					else
 						printf("%s\n", reply);
+					free(value);
 				}
 				rc = 0;
 				break;
