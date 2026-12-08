@@ -98,10 +98,11 @@
 		for (var id in pending) {
 			if (m[id]) {
 				var fn = pending[id];
+				var value = m[id];
 				delete pending[id];
 				delete m[id];
 				changed = true;
-				fn(m[id]);
+				fn(value);
 			}
 		}
 		if (changed) localStorage.setItem("ember_results", JSON.stringify(m));
