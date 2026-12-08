@@ -153,6 +153,10 @@ check("inert key refused", okTrue(lib.panel_command("config.set",
 	'{"key":"SafeMode","value":"yes"}', "stable")), false)
 check("text config value accepted", okTrue(lib.panel_command("config.set",
 	'{"key":"CloudRemote","value":"testremote"}', "stable")), true)
+check("core toggle accepted", okTrue(lib.panel_command("config.set",
+	'{"key":"ExtendedLogging","value":"yes"}', "stable")), true)
+check("core toggle validated", okTrue(lib.panel_command("config.set",
+	'{"key":"InjectAllAdvertisedDlc","value":"maybe"}', "stable")), false)
 
 local grouped = lib.panel_command("status", "", "stable")
 check("doctor rows grouped client", grouped:find('"group":"Client"', 1, true) ~= nil, true)

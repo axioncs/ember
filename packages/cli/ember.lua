@@ -2382,6 +2382,12 @@ local panelConfigKinds = {
 	DisableFamilyShareLock = "bool",
 	DisableParentalRestrictions = "bool",
 	Notifications = "bool",
+	ExtendedLogging = "bool",
+	PatternCache = "bool",
+	AsyncProvision = "bool",
+	InjectAllAdvertisedDlc = "bool",
+	NotifyInit = "bool",
+	WarnHashMissmatch = "bool",
 	LogLevel = "level",
 }
 

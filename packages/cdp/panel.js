@@ -425,6 +425,12 @@
 		{ key: "DisableFamilyShareLock", kind: "toggle", group: "cfgBehaviour", restart: true, help: "Ignore the family-share ownership lock for added apps." },
 		{ key: "DisableParentalRestrictions", kind: "toggle", group: "cfgBehaviour", restart: true, help: "Ignore parental restrictions for added apps." },
 		{ key: "Notifications", kind: "toggle", group: "cfgBehaviour", restart: true, help: "Show core notifications such as update prompts and warnings." },
+		{ key: "ExtendedLogging", kind: "toggle", group: "cfgBehaviour", restart: true, help: "Log pattern resolution and provisioning in detail. Useful for bug reports." },
+		{ key: "PatternCache", kind: "toggle", group: "cfgBehaviour", restart: true, help: "Cache downloaded pattern signatures between starts." },
+		{ key: "AsyncProvision", kind: "toggle", group: "cfgBehaviour", restart: true, help: "Provision app info in the background instead of blocking on requests." },
+		{ key: "InjectAllAdvertisedDlc", kind: "toggle", group: "cfgBehaviour", restart: true, help: "Expose DLC depots advertised in app info for added games." },
+		{ key: "NotifyInit", kind: "toggle", group: "cfgBehaviour", restart: true, help: "Show a notification when the core finishes initializing." },
+		{ key: "WarnHashMissmatch", kind: "toggle", group: "cfgBehaviour", restart: true, help: "Extra hash-mismatch warnings and synchronous fetch verification." },
 		{ key: "LogLevel", kind: "number", group: "cfgDiag", restart: true, help: "0 Once, 1 Debug, 2 Info, 3 Notify short, 4 Notify long, 5 Warn, 6 None." }
 	];
 
