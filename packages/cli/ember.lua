@@ -1720,6 +1720,77 @@ local function cmdCloudGC(apply)
 	return failed == 0 and 0 or 1
 end
 
+local function scrubLog(text)
+	local homePath = home():gsub("%p", "%%%0")
+	local out = {}
+	for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+		local low = line:lower()
+		if low:find("token", 1, true) or low:find("bearer", 1, true)
+			or low:find("session", 1, true) or low:find("oauth", 1, true)
+			or low:find("password", 1, true) or low:find("secret", 1, true) then
+			table.insert(out, "<redacted: sensitive line>")
+		else
+			local clean = line:gsub(homePath, "~")
+			clean = clean:gsub("76561%d+", "<steamid64>")
+			clean = clean:gsub("[%w%.%_%+%-]+@[%w%.%-]+%.%a%a+", "<email>")
+			clean = clean:gsub("%d+%.%d+%.%d+%.%d+", "<ip>")
+			clean = clean:gsub("cloud/%d+/", "cloud/<account>/")
+			clean = clean:gsub("account[=:]%s*%d+", "account=<account>")
+			table.insert(out, clean)
+		end
+	end
+	return table.concat(out, "\n") .. "\n"
+end
+
+local function cmdLogsSave(target)
+	local stage = configDir() .. "/logs-staging-" .. tostring(os.time())
+	mkdirp(stage)
+
+	local sources = {
+		{ path = home() .. "/.ember.log", name = "ember.log" },
+		{ path = configDir() .. "/ui-agent.log", name = "ui-agent.log" },
+		{ path = steamRoot() .. "/logs/console-linux.txt", name = "steam-console-linux.txt" },
+		{ path = steamRoot() .. "/logs/content_log.txt", name = "steam-content_log.txt" },
+		{ path = steamRoot() .. "/logs/cloud_log.txt", name = "steam-cloud_log.txt" },
+	}
+
+	local included = {}
+	for _, source in ipairs(sources) do
+		local data = readFile(source.path)
+		if data then
+			local file = io.open(stage .. "/" .. source.name, "wb")
+			if file then
+				file:write(scrubLog(data))
+				file:close()
+				table.insert(included, source.name)
+			end
+		end
+	end
+
+	if #included == 0 then
+		sh("rm -rf '" .. stage .. "'")
+		io.stderr:write("ember: no logs found\n")
+		return 1
+	end
+
+	local out = target or (home() .. "/ember-logs-" .. os.date("%Y%m%d-%H%M%S") .. ".tar.gz")
+	if trim(sh("command -v tar 2>/dev/null")) == "" then
+		sh("rm -rf '" .. stage .. "'")
+		io.stderr:write("ember: tar is not installed\n")
+		return 1
+	end
+
+	local archived = ok("tar -czf '" .. out .. "' -C '" .. stage .. "' .")
+	sh("rm -rf '" .. stage .. "'")
+	if not archived then
+		io.stderr:write("ember: could not write " .. out .. "\n")
+		return 1
+	end
+
+	print(string.format("saved %d log(s) to %s (%s)", #included, out, humanSize(fileSize(out))))
+	return 0
+end
+
 local function cmdCloudSetup()
 	if trim(sh("command -v rclone 2>/dev/null")) == "" then
 		io.stderr:write("ember: rclone is not installed\n")
@@ -2206,6 +2277,7 @@ ember — Steam library tooling
   ember cloud <setup|push|pull|status|conflicts|gc [--apply]|resolve <account>/<app>/<path> local|remote>
                                       sync saves, inspect conflicts, reclaim blobs
   ember doctor [--json]             check the whole stack (JSON for tooling)
+  ember logs save [path]            write a scrubbed log bundle for support
   ember update [--check]             update to the latest release
   ember uninstall                    remove ember itself, apps and all
 
@@ -2254,6 +2326,11 @@ elseif command == "cloud" then
 	elseif sub == "resolve" then os.exit(cmdCloudResolve(arg[3], arg[4]))
 	elseif sub == "gc" then os.exit(cmdCloudGC(arg[3] == "--apply"))
 	else os.exit(cmdCloud()) end
+elseif command == "logs" then
+	if arg[2] == "save" then
+		os.exit(cmdLogsSave(arg[3]))
+	end
+	os.exit(usage() and 0 or 1)
 elseif command == "uninstall" then
 	os.exit(cmdUninstall())
 else

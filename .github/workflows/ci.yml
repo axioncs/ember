@@ -54,6 +54,11 @@ jobs:
           sudo apt-get install -y lua5.4
           sh tools/test_cloud_gc.sh
 
+      - name: log scrub tests
+        run: |
+          sudo apt-get install -y lua5.4
+          sh tools/test_logs_save.sh
+
   core:
     runs-on: ubuntu-latest
     steps:

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.8.4
+
+### Diagnostics
+
+- `ember logs save [path]` writes a `tar.gz` containing ember, UI-agent and
+  Steam logs with home paths, account ids, SteamID64, emails, IPv4 addresses and
+  token/session lines scrubbed. Config directories and token files are never
+  collected.
+
 ## v0.8.3
 
 ### Cloud saves
