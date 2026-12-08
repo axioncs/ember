@@ -21,6 +21,7 @@ stdenv.mkDerivation {
     install -Dm755 ember-cdpd $out/bin/ember-cdpd
     install -Dm644 badge.js $out/share/ember/badge.js
     install -Dm644 panel.js $out/share/ember/panel.js
+    install -Dm644 themes/example.css $out/share/ember/themes/example.css
     runHook postInstall
   '';
 

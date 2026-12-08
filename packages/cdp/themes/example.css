@@ -1,0 +1,54 @@
+/*
+ember panel theme example.
+
+Copy this file to ~/.config/ember/themes/<name>.css and pick <name> in
+About -> Theme. Rules here are appended after the panel's own styles, so
+equal-specificity rules win. Useful override targets:
+
+  #ember-panel-overlay      backdrop and base text
+  .ember-win                the settings window
+  .ember-head               title bar
+  .ember-side               sidebar
+  .ember-tab.active         selected tab
+  .ember-btn                primary buttons
+  .ember-btn.danger         destructive buttons
+  .ember-pre                text panes (cloud, logs)
+  :focus-visible            keyboard focus ring
+*/
+
+#ember-panel-overlay {
+  color: #d6e4f0;
+}
+
+.ember-win {
+  background: #141a24;
+  border-color: #33506e;
+}
+
+.ember-head {
+  background: #1a2432;
+}
+
+.ember-side {
+  background: #1a2432;
+}
+
+.ember-tab.active {
+  background: #22354a;
+  color: #7cc4ff;
+  box-shadow: inset 2px 0 0 #7cc4ff;
+}
+
+.ember-btn {
+  background: #1f6fb2;
+  border-color: #4d9bd8;
+}
+
+.ember-btn.danger {
+  background: #452026;
+  border-color: #9a4a52;
+}
+
+#ember-panel-overlay :focus-visible {
+  outline-color: #7cc4ff;
+}

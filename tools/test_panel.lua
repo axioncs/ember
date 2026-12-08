@@ -162,6 +162,12 @@ check("queue split count", #split, 2)
 check("queue split keeps brace in string", split[1]:find("x}y", 1, true) ~= nil, true)
 
 check("cloud gcApply wired", okTrue(lib.panel_command("cloud.gcApply", "", "stable")), true)
+
+local themeList = lib.panel_command("themes", "", "stable")
+check("bundled example theme listed", themeList:find('"example"', 1, true) ~= nil, true)
+local themeGet = lib.panel_command("theme.get", '{"name":"example"}', "stable")
+check("bundled example theme readable", okTrue(themeGet) and themeGet:find(".ember-win", 1, true) ~= nil, true)
+check("theme traversal refused", okTrue(lib.panel_command("theme.get", '{"name":"../panel"}', "stable")), false)
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)

@@ -20,7 +20,7 @@ stdenv.mkDerivation {
 
   installPhase = ''
     runHook preInstall
-    mkdir -p $out/bin $out/share/ember
+    mkdir -p $out/bin $out/share/ember $out/share/ember/themes
     install -m644 ember.lua $out/share/ember/ember.lua
     # The UI layer's pieces belong beside the CLI: the badge agent is started
     # from inside Steam's container, where nothing outside the store is visible
@@ -29,6 +29,7 @@ stdenv.mkDerivation {
     install -m755 ${cdp}/bin/ember-cdpd $out/share/ember/ember-cdpd
     install -m644 ${cdp}/share/ember/badge.js $out/share/ember/badge.js
     install -m644 ${cdp}/share/ember/panel.js $out/share/ember/panel.js
+    install -m644 ${cdp}/share/ember/themes/example.css $out/share/ember/themes/example.css
     makeWrapper ${lua5_4}/bin/lua $out/bin/ember \
       --add-flags "$out/share/ember/ember.lua" \
       --prefix PATH : ${lib.makeBinPath [ unzip curl rclone coreutils procps ]}
