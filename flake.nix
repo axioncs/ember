@@ -55,7 +55,12 @@
       # Beta artifact. Kept separate from the stable pin: the module's
       # `channel` option selects it, and a beta tag never disturbs stable
       # consumers. null means build the current ember-core input.
-      coreReleaseBeta = null;
+      coreReleaseBeta = {
+        version = "0.9.0-beta.6";
+        url =
+          "https://github.com/axioncs/ember/releases/download/v0.9.0-beta.6/ember-v0.9.0-beta.6-x86_64-linux.tar.gz";
+        sha256 = "aabdf7e0a9464aebc6d0af950bf2182df9b2d58b56163ae8838e46ce600efd77";
+      };
     in
     {
       packages = forAllSystems (
