@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.9.0
+
+### Control panel
+
+- In-panel control surface for the running client: Status (grouped doctor
+  checks), Config (schema-driven, host-validated, per-field results),
+  Games (chunked .lua/.zip import up to 64 MiB with progress, resume and
+  cancel; confirmed remove), Cloud saves (status, conflicts, confirmed
+  blob cleanup), About (both channels' latest versions, scrubbed log
+  bundle, CSS themes with a bundled example).
+- Settings shell with icon sidebar, keyboard focus trap, aria-live
+  results and reduced-motion/responsive support. Gamepad focus-tree
+  registration remains a stretch goal.
+- Host results are checked end to end: the panel poll loop, the CDP
+  client's reply extraction and the agent's queue handling were hardened
+  so failures surface in the panel instead of silently succeeding or
+  vanishing. The UI agent now waits for the client indefinitely under
+  systemd instead of exiting on its startup grace windows.
+
+
 ## v0.9.0-beta.13
 
 ### UI agent
