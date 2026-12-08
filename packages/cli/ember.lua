@@ -1227,7 +1227,7 @@ local function cmdCloudPush()
 	end
 
 	print("pushing " .. src .. " -> " .. dst)
-	local pipe = io.popen("rclone sync --stats-one-line '" .. src .. "' '" .. dst .. "' 2>&1")
+	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
 	local code = pipe:close()
 	print(trim(out or ""))
@@ -1241,7 +1241,7 @@ local function cmdCloudPull()
 		return 1
 	end
 	print("pulling " .. src .. " -> " .. dst)
-	local pipe = io.popen("rclone sync --stats-one-line '" .. src .. "' '" .. dst .. "' 2>&1")
+	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
 	local code = pipe:close()
 	print(trim(out or ""))
