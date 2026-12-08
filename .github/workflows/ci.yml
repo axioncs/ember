@@ -42,6 +42,13 @@ jobs:
           sudo apt-get install -y lua5.4
           EMBER_CLI_LIBRARY_ONLY=1 lua5.4 tools/test_ui.lua packages/cli/ember.lua
 
+      # The divergence guard is a fixture test: scratch HOME/XDG and a stub
+      # rclone, so no real remote is touched.
+      - name: cloud conflict tests
+        run: |
+          sudo apt-get install -y lua5.4
+          sh tools/test_cloud_conflicts.sh
+
   core:
     runs-on: ubuntu-latest
     steps:

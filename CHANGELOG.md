@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.8.2
+
+### Cloud saves
+
+- `ember cloud conflicts` lists saves whose local and remote copies have the
+  same change number but different bytes.
+- `ember cloud resolve <account>/<app>/<path> local|remote` keeps the rejected
+  side under `conflicts/<file>.<stamp>.local`, records the choice, and applies
+  the chosen side. Conflict copies older than 30 days are pruned.
+- `ember cloud push|pull` refuse to sync while a divergence is unresolved.
+
 ## v0.8.1
 
 Core commits `58beff4`, `acc557e`, `f49631b`; ember's CLI, flake and installer changes since `v0.8.0`.

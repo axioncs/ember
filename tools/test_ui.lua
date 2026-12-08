@@ -92,6 +92,16 @@ check("pull refuses a newer local", cnList(lib.cn_regressions(newRemote, oldLoca
 check("push allows a newer local", cnList(lib.cn_regressions(newRemote, oldLocal, "push")), "")
 check("missing cn on one side is not a comparison", cnList(lib.cn_regressions({ ["1/2"] = 9 }, {}, "push")), "")
 
+-- Cloud manifest parsing and same-CN divergence.
+local shaA, shaB = string.rep("a", 64), string.rep("b", 64)
+local manifest = lib.cloud_parse_manifest(shaA .. "\t10\t100\tsave1\n"
+	.. shaB .. "\t5\t101\tsave2\n" .. "not-a-manifest-line\n")
+check("manifest parsed", manifest.save1 and manifest.save1.sha, shaA)
+check("manifest second entry", manifest.save2 and manifest.save2.size, "5")
+local other = { save1 = { sha = shaB }, save2 = { sha = shaB } }
+check("same-CN divergence", table.concat(lib.cloud_divergences(manifest, other, 7, 7), ","), "save1")
+check("different CN is the CN guard's case", table.concat(lib.cloud_divergences(manifest, other, 7, 8), ","), "")
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)

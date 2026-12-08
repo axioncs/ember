@@ -1189,6 +1189,157 @@ local function refuseCNRegression(bad, direction)
 	return true
 end
 
+-- Two sides with the same change number but different blobs have diverged.
+-- The CN guard owns the case where one side is simply older; this one needs a
+-- human choice, and neither sync direction may silently pick one.
+local function parseCloudManifest(text)
+	local map = {}
+	if not text then return map end
+	for line in text:gmatch("([^\n]+)") do
+		local sha, size, timestamp, path = line:match("^(%x+)%s+(%d+)%s+(%d+)%s+(.+)$")
+		if sha and #sha == 64 and path ~= "" then
+			map[path] = { sha = sha, size = size, timestamp = timestamp }
+		end
+	end
+	return map
+end
+
+local function cloudDivergences(localMap, remoteMap, localCN, remoteCN)
+	local bad = {}
+	if localCN ~= remoteCN then return bad end
+	for path, left in pairs(localMap) do
+		local right = remoteMap[path]
+		if right and right.sha ~= left.sha then table.insert(bad, path) end
+	end
+	table.sort(bad)
+	return bad
+end
+
+local function cloudSnapshotLocal()
+	local out = {}
+	local root = cloudRoot()
+	for account in sh("ls -1 '" .. root .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+		if account:match("^%d+$") then
+			for app in sh("ls -1 '" .. root .. "/" .. account .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+				if app:match("^%d+$") then
+					local base = root .. "/" .. account .. "/" .. app
+					local raw = readFile(base .. "/cn")
+					local cn = tonumber(trim(raw or ""):match("^%d+$") or "0") or 0
+					out[account .. "/" .. app] = {
+						cn = cn,
+						manifest = parseCloudManifest(readFile(base .. "/manifest")),
+					}
+				end
+			end
+		end
+	end
+	return out
+end
+
+local function cloudSnapshotRemote(dst)
+	local out = {}
+	local listing = trim(sh("rclone lsf -R --files-only --format p '" .. dst .. "' 2>/dev/null"))
+	local keys = {}
+	for line in listing:gmatch("([^\n]+)") do
+		local account, app = line:match("^(%d+)/(%d+)/cn$")
+		if account then table.insert(keys, account .. "/" .. app) end
+	end
+	table.sort(keys)
+	for _, key in ipairs(keys) do
+		local raw = trim(sh("rclone cat '" .. dst .. key .. "/cn' 2>/dev/null"))
+		local manifestRaw = sh("rclone cat '" .. dst .. key .. "/manifest' 2>/dev/null")
+		out[key] = {
+			cn = tonumber(raw:match("^%d+$") or "0") or 0,
+			manifest = parseCloudManifest(manifestRaw),
+			raw = manifestRaw,
+		}
+	end
+	return out
+end
+
+local function conflictsDir(account, app)
+	return cloudRoot() .. "/" .. account .. "/" .. app .. "/conflicts"
+end
+
+local function resolutionKey(path, localSha, remoteSha)
+	return path .. "\t" .. localSha .. "\t" .. remoteSha
+end
+
+local function loadResolutions(account, app)
+	local set = {}
+	local raw = readFile(conflictsDir(account, app) .. "/resolutions")
+	if raw then
+		for line in raw:gmatch("([^\n]+)") do
+			local path, left, right, choice, stamp =
+				line:match("^([^	]+)	(%x+)	(%x+)	(%a+)	(%d+)$")
+			if path and (choice == "local" or choice == "remote") then
+				set[resolutionKey(path, left, right)] = { choice = choice, stamp = stamp }
+			end
+		end
+	end
+	return set
+end
+
+local function pruneConflicts(account, app)
+	local dir = conflictsDir(account, app)
+	local cutoff = tonumber(os.date("%Y%m%d%H%M%S", os.time() - 30 * 86400))
+	for name in sh("ls -1 '" .. dir .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+		local stamp = name:match("%.(%d+)%.local$")
+		if stamp and tonumber(stamp) and tonumber(stamp) < cutoff then
+			sh("rm -f '" .. dir .. "/" .. name .. "'")
+		end
+	end
+end
+
+local function unresolvedDivergences(localSnap, remoteSnap)
+	local out = {}
+	for key, left in pairs(localSnap) do
+		local right = remoteSnap[key]
+		if right then
+			local account, app = key:match("^(%d+)/(%d+)$")
+			if account then
+				local resolved = loadResolutions(account, app)
+				for _, path in ipairs(cloudDivergences(left.manifest, right.manifest, left.cn, right.cn)) do
+					local a, b = left.manifest[path].sha, right.manifest[path].sha
+					if not resolved[resolutionKey(path, a, b)] then
+						table.insert(out, { key = key, path = path, localSha = a, remoteSha = b })
+					end
+				end
+			end
+		end
+	end
+	table.sort(out, function(a, b) return a.key .. a.path < b.key .. b.path end)
+	return out
+end
+
+local function refuseDivergence(bad)
+	if #bad == 0 then return false end
+	io.stderr:write("ember: " .. #bad .. " cloud save(s) diverge; resolve before syncing\n")
+	for _, item in ipairs(bad) do
+		io.stderr:write(string.format("ember:   %s/%s local=%s remote=%s\n",
+			item.key, item.path, item.localSha:sub(1, 12), item.remoteSha:sub(1, 12)))
+	end
+	io.stderr:write("ember: see `ember cloud conflicts`, then `ember cloud resolve <account>/<app>/<path> local|remote`\n")
+	return true
+end
+
+local function readBinary(path)
+	local file = io.open(path, "rb")
+	if not file then return nil end
+	local data = file:read("a")
+	file:close()
+	return data
+end
+
+local function writeBinary(path, data)
+	mkdirp(path:match("^(.*)/[^/]+$"))
+	local file = io.open(path, "wb")
+	if not file then return false end
+	file:write(data)
+	file:close()
+	return true
+end
+
 local function cmdCloudPush()
 	if not cloudReady(true) then return 1 end
 	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
@@ -1225,6 +1376,9 @@ local function cmdCloudPush()
 	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(dst), "push"), "push") then
 		return 1
 	end
+	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), cloudSnapshotRemote(dst))) then
+		return 1
+	end
 
 	print("pushing " .. src .. " -> " .. dst)
 	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' '" .. src .. "' '" .. dst .. "' 2>&1")
@@ -1238,6 +1392,9 @@ local function cmdCloudPull()
 	if not cloudReady(false) then return 1 end
 	local src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
 	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(src), "pull"), "pull") then
+		return 1
+	end
+	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), cloudSnapshotRemote(src))) then
 		return 1
 	end
 	print("pulling " .. src .. " -> " .. dst)
@@ -1344,6 +1501,126 @@ local function cmdCloudStatus()
 			print("               push would delete them. Move them aside first.")
 		end
 	end
+	return 0
+end
+
+local function cmdCloudConflicts()
+	if not cloudReady(false) then return 1 end
+	local dst = cloudRemotePath() .. "/"
+	local localSnap, remoteSnap = cloudSnapshotLocal(), cloudSnapshotRemote(dst)
+	local rows = {}
+
+	for key, left in pairs(localSnap) do
+		local right = remoteSnap[key]
+		if right then
+			local account, app = key:match("^(%d+)/(%d+)$")
+			if account then
+				pruneConflicts(account, app)
+				local resolved = loadResolutions(account, app)
+				for _, path in ipairs(cloudDivergences(left.manifest, right.manifest, left.cn, right.cn)) do
+					local entry = left.manifest[path]
+					local a, b = entry.sha, right.manifest[path].sha
+					local choice = resolved[resolutionKey(path, a, b)]
+					table.insert(rows, string.format("%s/%s  %s  local=%s remote=%s  %s",
+						key, path, os.date("!%Y-%m-%d", tonumber(entry.timestamp) or os.time()),
+						a:sub(1, 12), b:sub(1, 12), choice and choice.choice or "unresolved"))
+				end
+			end
+		end
+	end
+
+	table.sort(rows)
+	if #rows == 0 then
+		print("no cloud save conflicts")
+	else
+		table.insert(rows, 1, "account/app/path            saved       local/remote shas                 choice")
+		for _, row in ipairs(rows) do print(row) end
+	end
+	return 0
+end
+
+local function cmdCloudResolve(target, choice)
+	if not cloudReady(false) then return 1 end
+	local account, app, path
+	if target then
+		account, app, path = target:match("^(%d+)/(%d+)/(.+)$")
+	end
+	if not account or not path then
+		io.stderr:write("usage: ember cloud resolve <account>/<app>/<path> <local|remote>\n")
+		return 1
+	end
+	if choice ~= "local" and choice ~= "remote" then
+		io.stderr:write("ember: choice must be local or remote\n")
+		return 1
+	end
+
+	local dst = cloudRemotePath() .. "/"
+	local key = account .. "/" .. app
+	local localSnap, remoteSnap = cloudSnapshotLocal(), cloudSnapshotRemote(dst)
+	local left, right = localSnap[key], remoteSnap[key]
+	if not left or not right then
+		io.stderr:write("ember: no divergent saves for " .. key .. "\n")
+		return 1
+	end
+
+	local found = false
+	for _, candidate in ipairs(cloudDivergences(left.manifest, right.manifest, left.cn, right.cn)) do
+		if candidate == path then found = true end
+	end
+	if not found then
+		io.stderr:write("ember: " .. key .. "/" .. path .. " is not divergent\n")
+		return 1
+	end
+
+	local localSha, remoteSha = left.manifest[path].sha, right.manifest[path].sha
+	local stamp = os.date("%Y%m%d%H%M%S")
+	local dir = conflictsDir(account, app)
+	mkdirp(dir)
+	local copyName = (path:gsub("[^%w%.%-]", "_")) .. "." .. stamp .. ".local"
+	local source
+	if choice == "local" then
+		source = dst .. key .. "/blobs/" .. remoteSha
+	else
+		source = cloudRoot() .. "/" .. key .. "/blobs/" .. localSha
+	end
+
+	local bytes
+	if choice == "local" then
+		bytes = sh("rclone cat '" .. source .. "' 2>/dev/null")
+	else
+		bytes = readBinary(source)
+	end
+	if not bytes or bytes == "" then
+		io.stderr:write("ember: could not read the save bytes to preserve\n")
+		return 1
+	end
+	if not writeBinary(dir .. "/" .. copyName, bytes) then
+		io.stderr:write("ember: could not write the conflict copy\n")
+		return 1
+	end
+
+	if choice == "remote" then
+		local remoteBytes = sh("rclone cat '" .. dst .. key .. "/blobs/" .. remoteSha .. "' 2>/dev/null")
+		if not remoteBytes or remoteBytes == "" then
+			io.stderr:write("ember: could not fetch the remote save\n")
+			return 1
+		end
+		if not writeBinary(cloudRoot() .. "/" .. key .. "/blobs/" .. remoteSha, remoteBytes) then
+			io.stderr:write("ember: could not store the remote save locally\n")
+			return 1
+		end
+		writeBinary(cloudRoot() .. "/" .. key .. "/manifest", right.raw)
+	end
+
+	local record = io.open(dir .. "/resolutions", "a")
+	if not record then
+		io.stderr:write("ember: could not record the resolution\n")
+		return 1
+	end
+	record:write(string.format("%s\t%s\t%s\t%s\t%s\n", path, localSha, remoteSha, choice, stamp))
+	record:close()
+
+	print(string.format("resolved %s/%s: kept %s in %s", key, path, choice, copyName))
 	return 0
 end
 
@@ -1830,7 +2107,8 @@ ember — Steam library tooling
   ember list                         show imported scripts and stored manifests
   ember status                       show client, store and depotcache state
   ember ui [status|attach|watch [seconds] [--quiet]]  CDP endpoint and agent
-  ember cloud <push|pull|status>     sync saves to your own storage (rclone)
+  ember cloud <setup|push|pull|status|conflicts|resolve <account>/<app>/<path> local|remote>
+                                      sync saves and resolve divergent files
   ember doctor [--json]             check the whole stack (JSON for tooling)
   ember update [--check]             update to the latest release
   ember uninstall                    remove ember itself, apps and all
@@ -1847,6 +2125,8 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		parse_ui_args = parseWatchArgs,
 		doctor_json = doctorJson,
 		cn_regressions = cnRegressions,
+		cloud_parse_manifest = parseCloudManifest,
+		cloud_divergences = cloudDivergences,
 	}
 end
 
@@ -1874,6 +2154,8 @@ elseif command == "cloud" then
 	elseif sub == "push" then os.exit(cmdCloudPush())
 	elseif sub == "pull" then os.exit(cmdCloudPull())
 	elseif sub == "status" then os.exit(cmdCloudStatus())
+	elseif sub == "conflicts" then os.exit(cmdCloudConflicts())
+	elseif sub == "resolve" then os.exit(cmdCloudResolve(arg[3], arg[4]))
 	else os.exit(cmdCloud()) end
 elseif command == "uninstall" then
 	os.exit(cmdUninstall())
