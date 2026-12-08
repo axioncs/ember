@@ -35,6 +35,16 @@ check("themes returns a list", themes:find('"themes":%[') ~= nil, true)
 local unknown = lib.panel_command("rm -rf /", "", "stable")
 check("unknown command refused", unknown:find('"ok":false') ~= nil, true)
 
+local imported = lib.panel_command("games.import",
+	'{"name":"test.lua","data":"YWRkYXBwaWQoMTIzNDUpCg=="}', "stable")
+check("games.import succeeds", imported:find('"ok":true') ~= nil, true)
+local listed = lib.panel_command("games.list", "", "stable")
+check("games.list sees the import", listed:find('"12345"') ~= nil, true)
+local removed = lib.panel_command("games.remove", '{"appid":"12345"}', "stable")
+check("games.remove succeeds", removed:find('"ok":true') ~= nil, true)
+local after = lib.panel_command("games.list", "", "stable")
+check("games.list is empty after remove", after:find('"games":%[%]') ~= nil, true)
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)

@@ -55,12 +55,7 @@
       # Beta artifact. Kept separate from the stable pin: the module's
       # `channel` option selects it, and a beta tag never disturbs stable
       # consumers. null means build the current ember-core input.
-      coreReleaseBeta = {
-        version = "0.9.0-beta.8";
-        url =
-          "https://github.com/axioncs/ember/releases/download/v0.9.0-beta.8/ember-v0.9.0-beta.8-x86_64-linux.tar.gz";
-        sha256 = "caa582fffa3612017e1a09fb5cb0d344c34f58d46bba2afad5a6a0d93fdce2a9";
-      };
+      coreReleaseBeta = null;
     in
     {
       packages = forAllSystems (
@@ -118,7 +113,7 @@
       checks = forAllSystems (pkgs: {
         cloudstorePut = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cloudstore-put";
-          version = "0.9.0-beta.8";
+          version = "0.9.0-beta.9";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake
@@ -129,7 +124,7 @@
         };
         stplugin = pkgs.stdenv.mkDerivation {
           pname = "ember-test-stplugin";
-          version = "0.9.0-beta.8";
+          version = "0.9.0-beta.9";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake

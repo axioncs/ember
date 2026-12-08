@@ -848,7 +848,11 @@ end
 
 local function installedVersion()
 	local text = readFile(dataDir() .. "/VERSION")
-	return text and trim(text) or ""
+	if text and trim(text) ~= "" then return trim(text) end
+	-- A NixOS install has no data-dir VERSION; the CLI package path carries it.
+	local fromStore = scriptDir():match("ember%-cli%-([^/]+)/share/ember")
+	if fromStore then return fromStore end
+	return ""
 end
 
 local function parseReleaseManifest(text)
@@ -2216,9 +2220,84 @@ local function selfCli()
 	return "ember"
 end
 
+local function b64decode(text)
+	local map, chars = {}, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	for i = 1, #chars do map[chars:sub(i, i)] = i - 1 end
+	text = (text or ""):gsub("[^%w%+/=]", "")
+	local out, acc, bits = {}, 0, 0
+	for i = 1, #text do
+		local c = text:sub(i, i)
+		if c == "=" then break end
+		local v = map[c]
+		if v then
+			acc = (acc << 6) | v
+			bits = bits + 6
+			if bits >= 8 then
+				bits = bits - 8
+				table.insert(out, string.char((acc >> bits) & 0xff))
+			end
+		end
+	end
+	return table.concat(out)
+end
+
+local function listGamesJson()
+	local rows = {}
+	for _, name in ipairs(listFiles(stplugDir(), ".lua")) do
+		local appid = name:match("^(%d+)")
+		if appid then
+			local sc = scanScript(stplugDir() .. "/" .. name)
+			table.insert(rows, string.format(
+				'{"appid":%s,"script":%s,"apps":%d,"pins":%d}',
+				jsonString(appid), jsonString(name), count(sc.apps), count(sc.pins)))
+		end
+	end
+	return '{"ok":true,"games":[' .. table.concat(rows, ",") .. "]}"
+end
+
 -- Commands the page is allowed to ask for. Everything is executed by the CLI
 -- on the host; the page never gets a shell, a path or a token.
 local function handlePanelCommand(fn, raw, channel)
+	if fn == "games.list" then
+		return listGamesJson()
+	elseif fn == "games.remove" then
+		local appid = panelField(raw, "appid")
+		if not appid or not appid:match("^%d+$") then
+			return '{"ok":false,"text":"invalid app id"}'
+		end
+		local rc = cmdRemove(appid)
+		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false",
+			jsonString(rc == 0 and "removed" or "remove failed"))
+	elseif fn == "games.import" then
+		local name = panelField(raw, "name")
+		local data = panelField(raw, "data")
+		if not name or not data then
+			return '{"ok":false,"text":"missing file"}'
+		end
+		name = name:gsub(".*/", ""):gsub("[^%w%._%-]", "_")
+		if not (name:match("%.lua$") or name:match("%.zip$")) then
+			return '{"ok":false,"text":"only .lua or .zip"}'
+		end
+		local bytes = b64decode(data)
+		if bytes == "" then return '{"ok":false,"text":"empty file"}' end
+		-- A Lua script is stored under its first app id, the name `remove`
+		-- operates on; an archive keeps its own name.
+		if name:match("%.lua$") then
+			local first = bytes:match("addappid%s*%(%s*(%d+)")
+			if first then name = first .. ".lua" end
+		end
+		local dir = configDir() .. "/imports"
+		mkdirp(dir)
+		local path = dir .. "/" .. name
+		local file = io.open(path, "wb")
+		if not file then return '{"ok":false,"text":"cannot write import"}' end
+		file:write(bytes)
+		file:close()
+		local rc = cmdImport(path)
+		os.remove(path)
+		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false",
+			jsonString(rc == 0 and ("imported " .. name) or "import failed"))
+	end
 	if fn == "status" then
 		local json = doctorJson(collectDoctor())
 		return string.format('{"ok":true,"doctor":%s}', json)

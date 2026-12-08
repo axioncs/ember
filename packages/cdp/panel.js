@@ -32,7 +32,9 @@
 	var L = {
 		en: {
 			panel: "ember", status: "Status", config: "Config", cloud: "Cloud saves",
-			about: "About", close: "Close", refresh: "Refresh", save: "Save",
+			games: "Games", about: "About", close: "Close", refresh: "Refresh", save: "Save",
+			gamesImport: "Import .lua / .zip", gamesRemove: "Remove",
+			gamesEmpty: "No added games",
 			saved: "Saved", failed: "Failed", conflicts: "Conflicts", gc: "Clean blobs",
 			logs: "Save logs", check: "Check updates", channel: "Channel",
 			installed: "Installed", latest: "Latest", theme: "Theme", loading: "Loading…",
@@ -40,7 +42,9 @@
 		},
 		pt: {
 			panel: "ember", status: "Estado", config: "Configuração", cloud: "Saves na nuvem",
-			about: "Sobre", close: "Fechar", refresh: "Atualizar", save: "Salvar",
+			games: "Jogos", about: "Sobre", close: "Fechar", refresh: "Atualizar", save: "Salvar",
+			gamesImport: "Importar .lua / .zip", gamesRemove: "Remover",
+			gamesEmpty: "Nenhum jogo adicionado",
 			saved: "Salvo", failed: "Falhou", conflicts: "Conflitos", gc: "Limpar blobs",
 			logs: "Salvar logs", check: "Ver atualizações", channel: "Canal",
 			installed: "Instalado", latest: "Mais recente", theme: "Tema", loading: "Carregando…",
@@ -185,6 +189,7 @@
 		main.textContent = "";
 		if (name === "status") renderStatus(main);
 		else if (name === "config") renderConfig(main);
+		else if (name === "games") renderGames(main);
 		else if (name === "cloud") renderCloud(main);
 		else renderAbout(main);
 	}
@@ -209,6 +214,7 @@
 		var side = el("div", "ember-side");
 		side.appendChild(tabButton("status", t("status")));
 		side.appendChild(tabButton("config", t("config")));
+		side.appendChild(tabButton("games", t("games")));
 		side.appendChild(tabButton("cloud", t("cloud")));
 		side.appendChild(tabButton("about", t("about")));
 		body.appendChild(side);
@@ -323,6 +329,72 @@
 			out.textContent = (res && (res.text || res.error)) || t("noData");
 		});
 		main.appendChild(out);
+	}
+
+	function renderGames(main) {
+		main.textContent = "";
+		var bar = el("div", "ember-field");
+		var input = el("input");
+		input.type = "file";
+		input.accept = ".lua,.zip";
+		input.setAttribute("aria-label", t("gamesImport"));
+		var status = el("span", "ember-note", "");
+		bar.appendChild(el("label", "", t("gamesImport")));
+		bar.appendChild(input);
+		main.appendChild(bar);
+		main.appendChild(status);
+		var list = el("div");
+		main.appendChild(list);
+
+		function load() {
+			send("games.list").then(function (res) {
+				list.textContent = "";
+				var games = (res && res.games) || [];
+				if (!games.length) {
+					list.appendChild(el("div", "ember-note", t("gamesEmpty")));
+					return;
+				}
+				games.forEach(function (g) {
+					var row = el("div", "ember-row");
+					row.appendChild(el("span", "", g.appid + "  " + g.script));
+					var b = el("button", "ember-btn secondary", t("gamesRemove"));
+					b.type = "button";
+					b.addEventListener("click", function () {
+						b.disabled = true;
+						send("games.remove", { appid: g.appid }).then(function (r) {
+							status.textContent = (r && r.text) || "removed";
+							load();
+						});
+					});
+					row.appendChild(b);
+					list.appendChild(row);
+				});
+			});
+		}
+
+		input.addEventListener("change", function () {
+			var f = input.files && input.files[0];
+			if (!f) return;
+			if (f.size > 8 * 1024 * 1024) {
+				status.textContent = "file too large (8 MB)";
+				return;
+			}
+			var fr = new FileReader();
+			fr.onload = function () {
+				var data = String(fr.result);
+				var comma = data.indexOf(",");
+				status.textContent = "importing " + f.name + "…";
+				send("games.import", { name: f.name, data: comma >= 0 ? data.slice(comma + 1) : data })
+					.then(function (r) {
+						status.textContent = (r && r.text) || "imported";
+						input.value = "";
+						load();
+					});
+			};
+			fr.readAsDataURL(f);
+		});
+
+		load();
 	}
 
 	function renderCloud(main) {

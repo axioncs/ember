@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.0-beta.9
+
+### Control panel
+
+- New Games tab: lists every imported app with its script and a Remove button,
+  and imports a `.lua` or `.zip` from a file picker. Lua scripts are stored under
+  their first app id so Remove and the CLI agree on the filename.
+- About reads the installed version from the Nix store path when there is no
+  data-dir `VERSION`, so it no longer says `unknown` on NixOS.
+
 ## v0.9.0-beta.8
 
 ### Control panel
