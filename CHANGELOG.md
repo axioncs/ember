@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.8.3
+
+### Cloud saves
+
+- `ember cloud gc` lists blobs no manifest references, and `--apply` removes
+  them. Blobs referenced by an in-flight staged batch are kept, and a manifest
+  that cannot be parsed aborts the sweep instead of deleting live bytes.
+
 ## v0.8.2
 
 ### Cloud saves

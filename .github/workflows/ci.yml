@@ -49,6 +49,11 @@ jobs:
           sudo apt-get install -y lua5.4
           sh tools/test_cloud_conflicts.sh
 
+      - name: cloud gc tests
+        run: |
+          sudo apt-get install -y lua5.4
+          sh tools/test_cloud_gc.sh
+
   core:
     runs-on: ubuntu-latest
     steps:

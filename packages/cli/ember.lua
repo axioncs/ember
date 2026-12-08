@@ -1340,6 +1340,65 @@ local function writeBinary(path, data)
 	return true
 end
 
+local function fileSize(path)
+	local file = io.open(path, "rb")
+	if not file then return 0 end
+	local size = file:seek("end") or 0
+	file:close()
+	return size
+end
+
+-- Blobs referenced by a published manifest or by an in-flight staged batch.
+-- Returns the referenced set plus any app whose manifest is non-empty and
+-- unparseable: GC must refuse rather than delete live save bytes.
+local function cloudReferencedBlobs()
+	local referenced, corrupt = {}, {}
+	local root = cloudRoot()
+	for account in sh("ls -1 '" .. root .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+		if account:match("^%d+$") then
+			for app in sh("ls -1 '" .. root .. "/" .. account .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+				if app:match("^%d+$") then
+					local base = root .. "/" .. account .. "/" .. app
+					local raw = readFile(base .. "/manifest")
+					if raw then
+						local entries = parseCloudManifest(raw)
+						if trim(raw) ~= "" and next(entries) == nil then
+							table.insert(corrupt, account .. "/" .. app)
+						end
+						for _, entry in pairs(entries) do referenced[entry.sha] = true end
+					end
+					local staged = readFile(base .. "/.ember/staging/manifest")
+					if staged then
+						for _, entry in pairs(parseCloudManifest(staged)) do referenced[entry.sha] = true end
+					end
+				end
+			end
+		end
+	end
+	return referenced, corrupt
+end
+
+local function cloudUnreferencedBlobs(referenced)
+	local victims = {}
+	local root = cloudRoot()
+	for account in sh("ls -1 '" .. root .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+		if account:match("^%d+$") then
+			for app in sh("ls -1 '" .. root .. "/" .. account .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+				if app:match("^%d+$") then
+					local dir = root .. "/" .. account .. "/" .. app .. "/blobs"
+					for name in sh("ls -1 '" .. dir .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+						if #name == 64 and name:match("^%x+$") and not referenced[name] then
+							table.insert(victims, { path = dir .. "/" .. name, size = fileSize(dir .. "/" .. name) })
+						end
+					end
+				end
+			end
+		end
+	end
+	table.sort(victims, function(a, b) return a.path < b.path end)
+	return victims
+end
+
 local function cmdCloudPush()
 	if not cloudReady(true) then return 1 end
 	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
@@ -1622,6 +1681,43 @@ local function cmdCloudResolve(target, choice)
 
 	print(string.format("resolved %s/%s: kept %s in %s", key, path, choice, copyName))
 	return 0
+end
+
+local function cmdCloudGC(apply)
+	local store = cloudRoot()
+	if not isDir(store) then
+		print("no cloud store yet at " .. store)
+		return 0
+	end
+
+	local referenced, corrupt = cloudReferencedBlobs()
+	if #corrupt > 0 then
+		io.stderr:write("ember: refusing gc, unreadable manifest(s): " .. table.concat(corrupt, ", ") .. "\n")
+		return 1
+	end
+
+	local victims = cloudUnreferencedBlobs(referenced)
+	if #victims == 0 then
+		print("no unreferenced blobs")
+		return 0
+	end
+
+	local bytes = 0
+	for _, victim in ipairs(victims) do bytes = bytes + victim.size end
+	print(string.format("%d unreferenced blob(s), %s", #victims, humanSize(bytes)))
+	for _, victim in ipairs(victims) do print("  " .. victim.path) end
+
+	if not apply then
+		print("dry run; pass --apply to remove")
+		return 0
+	end
+
+	local removed, failed = 0, 0
+	for _, victim in ipairs(victims) do
+		if os.remove(victim.path) then removed = removed + 1 else failed = failed + 1 end
+	end
+	print(string.format("removed %d blob(s)", removed))
+	return failed == 0 and 0 or 1
 end
 
 local function cmdCloudSetup()
@@ -2107,8 +2203,8 @@ ember — Steam library tooling
   ember list                         show imported scripts and stored manifests
   ember status                       show client, store and depotcache state
   ember ui [status|attach|watch [seconds] [--quiet]]  CDP endpoint and agent
-  ember cloud <setup|push|pull|status|conflicts|resolve <account>/<app>/<path> local|remote>
-                                      sync saves and resolve divergent files
+  ember cloud <setup|push|pull|status|conflicts|gc [--apply]|resolve <account>/<app>/<path> local|remote>
+                                      sync saves, inspect conflicts, reclaim blobs
   ember doctor [--json]             check the whole stack (JSON for tooling)
   ember update [--check]             update to the latest release
   ember uninstall                    remove ember itself, apps and all
@@ -2156,6 +2252,7 @@ elseif command == "cloud" then
 	elseif sub == "status" then os.exit(cmdCloudStatus())
 	elseif sub == "conflicts" then os.exit(cmdCloudConflicts())
 	elseif sub == "resolve" then os.exit(cmdCloudResolve(arg[3], arg[4]))
+	elseif sub == "gc" then os.exit(cmdCloudGC(arg[3] == "--apply"))
 	else os.exit(cmdCloud()) end
 elseif command == "uninstall" then
 	os.exit(cmdUninstall())
