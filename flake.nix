@@ -45,12 +45,22 @@
       # source in that window — slower, but it cannot install the wrong
       # library. Set the block immediately after each tag, with the hash the
       # release workflow printed.
-      coreRelease = null;
+      coreRelease = {
+        version = "0.9.0";
+        url =
+          "https://github.com/axioncs/ember/releases/download/v0.9.0/ember-v0.9.0-x86_64-linux.tar.gz";
+        sha256 = "80897680694ba0b3345884c716797aa8ce9195fb60a32575943fd2e4c6ed675d";
+      };
 
       # Beta artifact. Kept separate from the stable pin: the module's
       # `channel` option selects it, and a beta tag never disturbs stable
       # consumers. null means build the current ember-core input.
-      coreReleaseBeta = null;
+      coreReleaseBeta = {
+        version = "0.9.0-beta.13";
+        url =
+          "https://github.com/axioncs/ember/releases/download/v0.9.0-beta.13/ember-v0.9.0-beta.13-x86_64-linux.tar.gz";
+        sha256 = "83ce4b30352f493fa40d58207d000b293c5012a6f64369c786e20a6c629028cf";
+      };
     in
     {
       packages = forAllSystems (
