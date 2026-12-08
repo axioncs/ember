@@ -346,29 +346,35 @@
 		var list = el("div");
 		main.appendChild(list);
 
-		function load() {
-			send("games.list").then(function (res) {
-				list.textContent = "";
-				var games = (res && res.games) || [];
-				if (!games.length) {
-					list.appendChild(el("div", "ember-note", t("gamesEmpty")));
-					return;
-				}
-				games.forEach(function (g) {
-					var row = el("div", "ember-row");
-					row.appendChild(el("span", "", g.appid + "  " + g.script));
-					var b = el("button", "ember-btn secondary", t("gamesRemove"));
-					b.type = "button";
-					b.addEventListener("click", function () {
-						b.disabled = true;
-						send("games.remove", { appid: g.appid }).then(function (r) {
-							status.textContent = (r && r.text) || "removed";
-							load();
-						});
+		function paint(games) {
+			list.textContent = "";
+			if (!games.length) {
+				list.appendChild(el("div", "ember-note", t("gamesEmpty")));
+				return;
+			}
+			games.forEach(function (g) {
+				var row = el("div", "ember-row");
+				row.appendChild(el("span", "", g.appid + "  " + g.script));
+				var b = el("button", "ember-btn secondary", t("gamesRemove"));
+				b.type = "button";
+				b.addEventListener("click", function () {
+					b.disabled = true;
+					send("games.remove", { appid: g.appid }).then(function (r) {
+						status.textContent = (r && r.text) || "removed";
+						window.__emberData.games = null;
+						setTimeout(load, 1500);
 					});
-					row.appendChild(b);
-					list.appendChild(row);
 				});
+				row.appendChild(b);
+				list.appendChild(row);
+			});
+		}
+
+		function load() {
+			var cached = window.__emberData && window.__emberData.games;
+			if (cached) { paint(cached); return; }
+			send("games.list").then(function (res) {
+				paint((res && res.games) || []);
 			});
 		}
 
@@ -388,7 +394,8 @@
 					.then(function (r) {
 						status.textContent = (r && r.text) || "imported";
 						input.value = "";
-						load();
+						window.__emberData.games = null;
+						setTimeout(load, 1500);
 					});
 			};
 			fr.readAsDataURL(f);

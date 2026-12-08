@@ -2241,7 +2241,7 @@ local function b64decode(text)
 	return table.concat(out)
 end
 
-local function listGamesJson()
+local function gamesArrayJson()
 	local rows = {}
 	for _, name in ipairs(listFiles(stplugDir(), ".lua")) do
 		local appid = name:match("^(%d+)")
@@ -2252,7 +2252,11 @@ local function listGamesJson()
 				jsonString(appid), jsonString(name), count(sc.apps), count(sc.pins)))
 		end
 	end
-	return '{"ok":true,"games":[' .. table.concat(rows, ",") .. "]}"
+	return "[" .. table.concat(rows, ",") .. "]"
+end
+
+local function listGamesJson()
+	return '{"ok":true,"games":' .. gamesArrayJson() .. "}"
 end
 
 -- Commands the page is allowed to ask for. Everything is executed by the CLI
@@ -2376,11 +2380,11 @@ local function panelData(channel)
 	end
 	if not panelCache.json or now - panelCache.at > 5 then
 		panelCache.json = string.format(
-			'{"doctor":%s,"config":%s,"installed":%s,"latest":%s,"channel":%s,"cloud":%s}',
+			'{"doctor":%s,"config":%s,"installed":%s,"latest":%s,"channel":%s,"cloud":%s,"games":%s}',
 			doctorJson(collectDoctor()), encodeConfig(readConfigMap()),
 			jsonString(installedVersion()),
 			jsonString(panelCache.release and panelCache.release.tag or ""),
-			jsonString(channel), jsonString(panelCache.cloud))
+			jsonString(channel), jsonString(panelCache.cloud), gamesArrayJson())
 		panelCache.at = now
 	end
 	return panelCache.json

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.0-beta.10
+
+### Control panel
+
+- The Games tab renders the agent-pushed game list, like the other read tabs,
+  instead of a page request whose stale result left it on “No added games”.
+
 ## v0.9.0-beta.9
 
 ### Control panel
