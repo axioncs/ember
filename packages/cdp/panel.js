@@ -3,10 +3,15 @@
 // page never gets a shell, a file path or the CDP connection.
 (function () {
 	"use strict";
-	if (window.__emberPanelLoaded) return "keep: already loaded";
+	var TOKEN = "__EMBER_TOKEN__";
+	if (window.__emberPanelLoaded && window.__emberPanelToken === TOKEN) return "keep: already loaded";
+	var staleButton = document.getElementById("ember-panel-button");
+	if (staleButton) staleButton.remove();
+	var staleOverlay = document.getElementById("ember-panel-overlay");
+	if (staleOverlay) staleOverlay.remove();
+	window.__emberPanelToken = TOKEN;
 	window.__emberPanelLoaded = true;
 
-	var TOKEN = "__EMBER_TOKEN__";
 	var KEY = "__ember_panel";
 	var seq = 0;
 	var pending = {};
@@ -75,10 +80,10 @@
 		var style = el("style");
 		style.id = "ember-panel-styles";
 		style.textContent = [
-			"#ember-panel-button{display:flex;align-items:center;gap:6px;margin-left:10px;padding:3px 10px;border-radius:3px;",
-			"background:#2a2d34;color:#c7d5e0;border:1px solid #3d4450;font:12px 'Motiva Sans',Arial,sans-serif;cursor:pointer;",
-			"pointer-events:auto;z-index:9999}",
-			"#ember-panel-button:hover{background:#3d4450;color:#fff}",
+			"#ember-panel-button{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;margin-left:8px;padding:0 4px;",
+			"border-radius:3px;background:transparent;color:#8f98a0;border:1px solid transparent;font:11px 'Motiva Sans',Arial,sans-serif;",
+			"cursor:pointer;pointer-events:auto;z-index:9999;opacity:.85}",
+			"#ember-panel-button:hover{background:rgba(255,255,255,.08);color:#c7d5e0;opacity:1}",
 			"#ember-panel-overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;",
 			"z-index:100000;font:13px 'Motiva Sans',Arial,sans-serif;color:#c7d5e0}",
 			".ember-win{width:900px;max-width:94vw;height:620px;max-height:88vh;background:#1b1f27;border:1px solid #3d4450;",
@@ -129,7 +134,7 @@
 		if (document.getElementById("ember-panel-button")) return true;
 		var bar = findMenubar();
 		if (!bar) return false;
-		var b = el("button", "", t("panel"));
+		var b = el("button", "", "e");
 		b.id = "ember-panel-button";
 		b.type = "button";
 		b.setAttribute("aria-label", "Open ember control panel");

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.0-beta.3
+
+### Control panel
+
+- The menubar control is a small `e` that blends into Steam's bar instead of a
+  labelled button.
+- A restarted agent re-injects the panel under its new token, replacing a stale
+  instance; this is what made clicks appear dead after an agent restart.
+- The agent lock uses atomic `mkdir`, so two watchers cannot run at once.
+
 ## v0.9.0-beta.2
 
 ### Control panel

@@ -2107,10 +2107,15 @@ end
 local function claimAgent()
 	local dir = configDir() .. "/ui-agent.lock"
 	local pidfile = dir .. "/pid"
-	local existing = trim(readFile(pidfile) or "")
-	if existing ~= "" and isDir("/proc/" .. existing) then return nil end
-	ok("rm -rf '" .. dir .. "'")
-	if not ok("mkdir -p '" .. dir .. "'") then return nil end
+	mkdirp(configDir())
+	-- mkdir is the lock: it fails when another agent holds it. mkdir -p would
+	-- succeed over an existing lock and let two agents run.
+	if not ok("mkdir '" .. dir .. "' 2>/dev/null") then
+		local existing = trim(readFile(pidfile) or "")
+		if existing ~= "" and isDir("/proc/" .. existing) then return nil end
+		ok("rm -rf '" .. dir .. "'")
+		if not ok("mkdir '" .. dir .. "' 2>/dev/null") then return nil end
+	end
 	local handle = io.open(pidfile, "w")
 	if handle then
 		handle:write((selfPid() or "0") .. "\n")
