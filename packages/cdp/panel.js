@@ -352,7 +352,7 @@
 			var row = el("div", "ember-row");
 			row.appendChild(el("span", "", t(pair[0])));
 			row.appendChild(el("span", pair[0] === "latest" && pair[1] && pair[1] !== res.installed ? "warn" : "ok",
-				pair[1] || ""));
+				pair[1] || (pair[0] === "installed" ? "unknown" : "")));
 			main.appendChild(row);
 		});
 		var bar = el("div", "ember-field");
@@ -388,7 +388,7 @@
 
 	function renderAbout(main) {
 		var cached = window.__emberData;
-		if (cached && cached.installed) {
+		if (cached && cached.channel) {
 			paintAbout(main, cached);
 			return;
 		}

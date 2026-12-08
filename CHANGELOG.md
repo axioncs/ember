@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.0-beta.8
+
+### Control panel
+
+- About uses the pushed version/channel data even when this install has no local
+  `VERSION` stamp (NixOS), and shows `unknown` for the installed version instead
+  of falling back to the queue and rendering “No data”.
+
 ## v0.9.0-beta.7
 
 ### Control panel
