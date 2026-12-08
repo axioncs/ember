@@ -118,8 +118,12 @@ tar --sort=name \
 # ember-manifest.json, so a client does not have to parse the API.
 digest=$(cut -d' ' -f1 "$dist/$out.sha256")
 size=$(wc -c < "$dist/$out" | tr -d ' ')
+case "$tag" in
+	*-beta*) channel=beta ;;
+	*) channel=stable ;;
+esac
 cat > "$dist/ember-manifest.json" <<JSON
-{"schema":1,"tag":"$tag","version":"${tag#v}","artifact":"$out","size":$size,"sha256":"$digest","url":"https://github.com/axioncs/ember/releases/download/$tag/$out","sha256_url":"https://github.com/axioncs/ember/releases/download/$tag/$out.sha256"}
+{"schema":1,"tag":"$tag","channel":"$channel","version":"${tag#v}","artifact":"$out","size":$size,"sha256":"$digest","url":"https://github.com/axioncs/ember/releases/download/$tag/$out","sha256_url":"https://github.com/axioncs/ember/releases/download/$tag/$out.sha256"}
 JSON
 
 printf '%s\n' "$dist/$out"

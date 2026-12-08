@@ -856,24 +856,42 @@ local function parseReleaseManifest(text)
 	local tag = text:match('"tag"%s*:%s*"([^"]+)"')
 	local version = text:match('"version"%s*:%s*"([^"]+)"')
 	local sha = text:match('"sha256"%s*:%s*"([0-9a-f]+)"')
+	local channel = text:match('"channel"%s*:%s*"([^"]+)"')
 	if not tag or not version then return nil end
-	return { tag = tag, version = version, sha256 = sha }
+	return { tag = tag, version = version, sha256 = sha, channel = channel or "stable" }
 end
 
 -- The release publishes ember-manifest.json with a stable latest/ URL. Fall
--- back to the GitHub API for older releases that predate the manifest.
-local function latestRelease()
+-- back to the GitHub API for older releases that predate the manifest. Beta
+-- is the newest tag with a -beta suffix; GitHub's "latest" excludes those.
+local function latestStableRelease()
 	local body = sh("curl -fsSL https://github.com/axioncs/ember/releases/latest/download/ember-manifest.json 2>/dev/null")
 	local manifest = parseReleaseManifest(body)
 	if manifest then return manifest end
 	local api = sh("curl -fsSL https://api.github.com/repos/axioncs/ember/releases/latest 2>/dev/null")
 	local tag = api:match('"tag_name"%s*:%s*"([^"]+)"')
-	if tag then return { tag = tag, version = (tag:gsub("^v", "")) } end
+	if tag then return { tag = tag, version = (tag:gsub("^v", "")), channel = "stable" } end
 	return nil
 end
 
-local function latestVersion()
-	local release = latestRelease()
+local function latestBetaRelease()
+	local body = sh("curl -fsSL 'https://api.github.com/repos/axioncs/ember/releases?per_page=20' 2>/dev/null")
+	local tag = body:match('"tag_name"%s*:%s*"([^"]*%-beta[^"]*)"')
+	if not tag then return nil end
+	local manifestBody = sh("curl -fsSL 'https://github.com/axioncs/ember/releases/download/"
+		.. tag .. "/ember-manifest.json' 2>/dev/null")
+	local manifest = parseReleaseManifest(manifestBody)
+	if manifest then return manifest end
+	return { tag = tag, version = (tag:gsub("^v", "")), channel = "beta" }
+end
+
+local function latestRelease(channel)
+	if channel == "beta" then return latestBetaRelease() end
+	return latestStableRelease()
+end
+
+local function latestVersion(channel)
+	local release = latestRelease(channel)
 	return release and release.tag or ""
 end
 
@@ -1031,7 +1049,8 @@ local function cmdUninstall()
 	return 0
 end
 
-local function cmdUpdate(checkOnly)
+local function cmdUpdate(checkOnly, channel)
+	channel = channel or "stable"
 	-- On NixOS the library comes from the flake; installing over it would be
 	-- overwritten on the next rebuild anyway.
 	if isFile("/etc/NIXOS") then
@@ -1041,12 +1060,13 @@ local function cmdUpdate(checkOnly)
 	end
 
 	local installed = installedVersion()
-	local latest = latestVersion()
+	local latest = latestVersion(channel)
 	if latest == "" then
 		io.stderr:write("ember: cannot reach github.com to check for releases\n")
 		return 1
 	end
 
+	print(string.format("channel    %s", channel))
 	print(string.format("installed  %s", installed ~= "" and installed or "unknown"))
 	print(string.format("latest     %s", latest))
 
@@ -2301,7 +2321,7 @@ ember — Steam library tooling
                                       sync saves, inspect conflicts, reclaim blobs
   ember doctor [--json]             check the whole stack (JSON for tooling)
   ember logs save [path]            write a scrubbed log bundle for support
-  ember update [--check]             update to the latest release
+  ember update [--check] [--channel stable|beta]  update to the latest release
   ember uninstall                    remove ember itself, apps and all
 
   Apps the account owns are never touched by remove or remove all.
@@ -2337,7 +2357,18 @@ elseif command == "status" then
 elseif command == "doctor" then
 	os.exit(cmdDoctor(arg[2] == "--json"))
 elseif command == "update" then
-	os.exit(cmdUpdate(arg[2] == "--check"))
+	local check, channel = false, "stable"
+	local i = 2
+	while i <= #arg do
+		if arg[i] == "--check" then
+			check = true
+		elseif arg[i] == "--channel" then
+			channel = arg[i + 1] or "stable"
+			i = i + 1
+		end
+		i = i + 1
+	end
+	os.exit(cmdUpdate(check, channel))
 elseif command == "ui" then
 	os.exit(cmdUI(arg[2], arg[3], arg[4]))
 elseif command == "cloud" then

@@ -107,6 +107,9 @@ check("release tag parsed", release and release.tag, "v0.8.5")
 check("release version parsed", release and release.version, "0.8.5")
 check("release hash parsed", release and release.sha256, "ab12cd")
 check("garbage manifest rejected", lib.parse_release_manifest("not json"), nil)
+check("stable channel defaults", release and release.channel, "stable")
+local beta = lib.parse_release_manifest('{"tag":"v0.9.0-beta.1","version":"0.9.0-beta.1","channel":"beta","sha256":"ab12"}')
+check("beta channel parsed", beta and beta.channel, "beta")
 
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))

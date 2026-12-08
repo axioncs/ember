@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.8.7
+
+### Updates
+
+- `ember update [--check] --channel beta` selects the newest `-beta` tag;
+  stable remains GitHub's `latest`. The installer accepts `--channel` and
+  records it in `install-flags` so an update replays the chosen channel.
+- The release manifest carries `channel`, and beta tags are published as
+  GitHub pre-releases so stable lookups cannot pick them up.
+
 ## v0.8.6
 
 ### Updates

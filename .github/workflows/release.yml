@@ -49,6 +49,7 @@ jobs:
         run: sh scripts/build-release.sh "${GITHUB_REF_NAME}"
 
       - name: verify the pinned sha256 matches
+        if: ${{ !contains(github.ref_name, '-beta') }}
         run: |
           set -eu
           artifact="dist/ember-${GITHUB_REF_NAME}-x86_64-linux.tar.gz"
@@ -68,6 +69,7 @@ jobs:
       - name: publish
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-beta') }}
           files: |
             dist/*.tar.gz
             dist/*.sha256

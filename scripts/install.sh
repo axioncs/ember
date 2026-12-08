@@ -43,8 +43,17 @@ MARKER="X-Ember-Alternative"
 
 
 # Best-effort: the release tag, so the prebuilt download and `ember update` have
-# something to compare against.
-EMBER_VERSION="${EMBER_VERSION:-$(curl -fsSL https://api.github.com/repos/axioncs/ember/releases/latest 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)}"
+# something to compare against. Stable uses GitHub's "latest"; beta asks the
+# releases list for the newest tag with a -beta suffix.
+EMBER_CHANNEL="${EMBER_CHANNEL:-stable}"
+if [ -z "${EMBER_VERSION:-}" ]; then
+	if [ "$EMBER_CHANNEL" = "beta" ]; then
+		EMBER_VERSION="$(curl -fsSL 'https://api.github.com/repos/axioncs/ember/releases?per_page=20' 2>/dev/null \
+			| sed -n 's/.*"tag_name": *"\([^"]*-beta[^"]*\)".*/\1/p' | head -1)"
+	fi
+	[ -n "${EMBER_VERSION:-}" ] || EMBER_VERSION="$(curl -fsSL https://api.github.com/repos/axioncs/ember/releases/latest 2>/dev/null \
+		| sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
+fi
 
 usage() {
 	cat <<'EOF'
@@ -56,6 +65,7 @@ Flags:
   --no-desktop-entry  install ember but do not add the "Wired Steam" entry
   --no-restart        do not close and relaunch Steam after installing
   --from-source       build the library here instead of downloading a release
+  --channel NAME      stable (default) or beta; beta picks the newest -beta tag
   --uninstall         remove everything this script installed
 
 Steam is never patched. The distributor's `steam` and its "Steam" entry keep
@@ -66,21 +76,30 @@ NixOS is not supported here; use the flake module instead.
 EOF
 }
 
-for arg in "$@"; do
-	case "$arg" in
-		--desktop) ENTRY=1 ;;
-		--no-desktop-entry|--no-desktop) ENTRY=0 ;;
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--channel)
+			EMBER_CHANNEL="${2:-}"
+			shift 2 || exit 2
+			;;
+		--desktop) ENTRY=1; shift ;;
+		--no-desktop-entry|--no-desktop) ENTRY=0; shift ;;
 		# Old name, kept so an `install-flags` file written by a previous
 		# version still replays: it no longer skips a Steam patch (there is
 		# none), it skips the Wired Steam entry.
-		--no-steam-patch) ENTRY=0 ;;
-		--no-restart) RESTART=0 ;;
-		--from-source) FROM_SOURCE=1 ;;
-		--uninstall) UNINSTALL=1 ;;
+		--no-steam-patch) ENTRY=0; shift ;;
+		--no-restart) RESTART=0; shift ;;
+		--from-source) FROM_SOURCE=1; shift ;;
+		--uninstall) UNINSTALL=1; shift ;;
 		-h|--help) usage; exit 0 ;;
-		*) printf 'ember: unknown argument: %s\n' "$arg" >&2; exit 2 ;;
+		*) printf 'ember: unknown argument: %s\n' "$1" >&2; exit 2 ;;
 	esac
 done
+
+case "$EMBER_CHANNEL" in
+	stable|beta) ;;
+	*) printf 'ember: --channel must be stable or beta\n' >&2; exit 2 ;;
+esac
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 die() { printf 'ember: %s\n' "$*" >&2; exit 1; }
@@ -450,13 +469,18 @@ if [ "$ENTRY" = 1 ]; then
 	remove_launchers
 	install_wired_entry
 	say "Steam's own launchers are untouched; start Wired Steam for ember"
-	: > "$DATA_DIR/install-flags"
 else
 	remove_launchers
 	say "skipping the Wired Steam entry (--no-desktop-entry)"
-	# `ember update` replays this, so an update cannot add it back.
-	printf '%s\n' '--no-desktop-entry' > "$DATA_DIR/install-flags"
 fi
+
+# `ember update` replays this file, so an update cannot silently reverse the
+# launch model or the chosen channel.
+{
+	[ "$ENTRY" = 1 ] || printf '%s\n' '--no-desktop-entry'
+	[ "$EMBER_CHANNEL" = "beta" ] && printf '%s\n' '--channel beta'
+	:
+} > "$DATA_DIR/install-flags"
 
 
 # The badge is a separate process from the library, so it is installed whether or
