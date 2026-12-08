@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.9.0-beta.4
+
+### Control panel
+
+- The button is styled before the first click, so it no longer renders with the
+  browser's white default.
+- Menubar pointer events are captured at the document, so a click opens the
+  panel even when Steam's own menubar consumes the event first.
+- The agent lock retries around the pid-write window and cleans a dead lock.
+
 ## v0.9.0-beta.3
 
 ### Control panel

@@ -132,6 +132,7 @@
 
 	function ensureButton() {
 		if (document.getElementById("ember-panel-button")) return true;
+		injectStyles();
 		var bar = findMenubar();
 		if (!bar) return false;
 		var b = el("button", "", "e");
@@ -358,6 +359,21 @@
 			});
 		});
 	}
+
+	// Steam's menubar handles pointer events before a child button sees them.
+	// Capture at the document so the click is ours regardless.
+	function captureButton(ev) {
+		var target = ev.target;
+		if (!target) return;
+		var button = target.id === "ember-panel-button" ? target
+			: (target.closest ? target.closest("#ember-panel-button") : null);
+		if (!button) return;
+		ev.preventDefault();
+		ev.stopPropagation();
+		open();
+	}
+	document.addEventListener("pointerdown", captureButton, true);
+	document.addEventListener("click", captureButton, true);
 
 	// The button may be reconciled away by React; keep re-adding it.
 	setInterval(ensureButton, 1500);

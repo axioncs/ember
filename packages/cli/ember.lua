@@ -2109,13 +2109,26 @@ local function claimAgent()
 	local pidfile = dir .. "/pid"
 	mkdirp(configDir())
 	-- mkdir is the lock: it fails when another agent holds it. mkdir -p would
-	-- succeed over an existing lock and let two agents run.
-	if not ok("mkdir '" .. dir .. "' 2>/dev/null") then
+	-- succeed over an existing lock and let two agents run. Retry once around
+	-- the window where the holder has the directory but has not written its pid.
+	local acquired = false
+	for _ = 1, 3 do
+		if ok("mkdir '" .. dir .. "' 2>/dev/null") then
+			acquired = true
+			break
+		end
 		local existing = trim(readFile(pidfile) or "")
 		if existing ~= "" and isDir("/proc/" .. existing) then return nil end
-		ok("rm -rf '" .. dir .. "'")
-		if not ok("mkdir '" .. dir .. "' 2>/dev/null") then return nil end
+		os.execute("sleep 1")
 	end
+	if not acquired then
+		local existing = trim(readFile(pidfile) or "")
+		if existing == "" or not isDir("/proc/" .. existing) then
+			ok("rm -rf '" .. dir .. "'")
+			acquired = ok("mkdir '" .. dir .. "' 2>/dev/null")
+		end
+	end
+	if not acquired then return nil end
 	local handle = io.open(pidfile, "w")
 	if handle then
 		handle:write((selfPid() or "0") .. "\n")
