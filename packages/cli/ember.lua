@@ -413,8 +413,9 @@ end
 
 local function collectDoctor()
 	local rows = {}
+	local group = "Client"
 	local function line(label, value, state)
-		table.insert(rows, { label = label, value = value, state = state or "info" })
+		table.insert(rows, { label = label, value = value, state = state or "info", group = group })
 	end
 
 	local root = steamRoot()
@@ -483,6 +484,7 @@ local function collectDoctor()
 		line("boot marker", "absent", "ok")
 	end
 
+	group = "Library"
 	local config = readFile(configDir() .. "/config.yaml")
 	if config then
 		local lang = config:match("\nDepotLanguages:%s*\"?([^\"\n]*)")
@@ -514,6 +516,7 @@ local function collectDoctor()
 	line("manifest store", string.format("%d file(s)", #stored), #stored > 0 and "ok" or "info")
 	line("depotcache", string.format("%d manifest(s), staged on demand", #cached), "info")
 
+	group = "Cloud"
 	-- Cloud saves for added games are served from the local store by the core;
 	-- moving them off the machine is the CLI's job, and it needs rclone.
 	if isDir(configDir() .. "/cloud") then
@@ -530,6 +533,7 @@ local function collectDoctor()
 		line("cloud", "no store yet", "info")
 	end
 
+	group = "Coverage"
 	-- Every pin has to have its manifest in the store, or the install fails with
 	-- "No connection" when Steam asks the server for a manifest request code.
 	local storeSet = {}
@@ -556,6 +560,7 @@ local function collectDoctor()
 		line("", "incomplete: " .. table.concat(missingByApp, ", "), "info")
 	end
 
+	group = "Client"
 	local log = sh("cat " .. home() .. "/.ember.log 2>/dev/null | tr -d '\\0'")
 	if log == "" then
 		-- setup() creates this log before it does anything else, so an empty
@@ -645,8 +650,9 @@ local function doctorJson(rows)
 	for _, row in ipairs(rows) do
 		if row.state == "fail" then fails = fails + 1
 		elseif row.state == "warn" then warns = warns + 1 end
+		local groupText = row.group and row.group ~= "" and (',"group":' .. jsonString(row.group)) or ""
 		parts[#parts + 1] = string.format('{"label":%s,"value":%s,"state":%s}',
-			jsonString(row.label), jsonString(row.value), jsonString(row.state or "info"))
+			jsonString(row.label), jsonString(row.value), jsonString(row.state or "info")) .. groupText
 	end
 	return string.format('{"schema":1,"fails":%d,"warns":%d,"checks":[%s]}',
 		fails, warns, table.concat(parts, ",")), fails
@@ -2180,6 +2186,7 @@ end
 
 local function writeConfigValue(key, value)
 	if not key or not key:match("^%w[%w_]*$") then return false, "invalid key" end
+	if not value then return false, "missing value" end
 	if value:find("[\r\n]") then return false, "invalid value" end
 	local path = configDir() .. "/config.yaml"
 	local content = readFile(path)
@@ -2259,6 +2266,126 @@ local function listGamesJson()
 	return '{"ok":true,"games":' .. gamesArrayJson() .. "}"
 end
 
+local function captureCall(fn, ...)
+	local tmp = os.tmpname()
+	local handle = io.open(tmp, "w+")
+	if not handle then return nil, "capture unavailable" end
+	local realOut, realErr, realPrint = io.stdout, io.stderr, _G.print
+	io.stdout = handle
+	io.stderr = handle
+	_G.print = function(...)
+		local parts = {}
+		for i = 1, select("#", ...) do
+			parts[i] = tostring(select(i, ...))
+		end
+		handle:write(table.concat(parts, "\t") .. "\n")
+	end
+	local res = table.pack(pcall(fn, ...))
+	_G.print = realPrint
+	io.stdout = realOut
+	io.stderr = realErr
+	handle:flush()
+	handle:seek("set", 0)
+	local text = handle:read("a") or ""
+	handle:close()
+	os.remove(tmp)
+	text = trim(text)
+	if #text > 1500 then text = text:sub(1, 1500) end
+	if not res[1] then
+		return nil, tostring(res[2]) .. (text ~= "" and ("\n" .. text) or "")
+	end
+	return res[2], text
+end
+
+local function panelNumber(raw, name)
+	local value = (raw or ""):match('"' .. name .. '"%s*:%s*"?(%d+)"?')
+	return value and tonumber(value) or nil
+end
+
+local function sanitizeImportName(name)
+	if not name then return nil end
+	local clean = name:gsub(".*/", ""):gsub("[^%w%._%-]", "_")
+	if clean:match("%.lua$") or clean:match("%.zip$") then return clean end
+	return nil
+end
+
+local function validUploadId(upload)
+	return upload ~= nil and #upload >= 8 and #upload <= 80 and upload:match("^[%w%-]+$") ~= nil
+end
+
+local function importStagingPath(upload)
+	return configDir() .. "/imports/" .. upload .. ".part"
+end
+
+local function fileSizeOf(path)
+	local f = io.open(path, "rb")
+	if not f then return nil end
+	local size = f:seek("end")
+	f:close()
+	return size
+end
+
+local function runImportFile(path)
+	local rc, text = captureCall(cmdImport, path)
+	local done = rc == 0
+	if text == "" then text = done and "imported" or "import failed" end
+	return done, text
+end
+
+local function splitQueueObjects(text)
+	local out = {}
+	local depth = 0
+	local start = nil
+	local quoted = false
+	local escaped = false
+	for i = 1, #text do
+		local c = text:sub(i, i)
+		if quoted then
+			if escaped then
+				escaped = false
+			elseif c == "\\" then
+				escaped = true
+			elseif c == '"' then
+				quoted = false
+			end
+		elseif c == '"' then
+			quoted = true
+		elseif c == "{" then
+			depth = depth + 1
+			if depth == 1 then start = i end
+		elseif c == "}" then
+			depth = depth - 1
+			if depth == 0 and start then
+				table.insert(out, text:sub(start, i))
+				start = nil
+			end
+		end
+	end
+	return out
+end
+
+local function themeDirs()
+	return {
+		configDir() .. "/themes",
+		scriptDir() .. "/themes",
+		dataDir() .. "/themes",
+		"packages/cdp/themes",
+	}
+end
+
+local panelConfigKinds = {
+	Cloud = "bool",
+	CloudRemote = "text",
+	CloudFolder = "text",
+	Achievements = "bool",
+	AutoUpdateApps = "bool",
+	DisableFamilyShareLock = "bool",
+	DisableParentalRestrictions = "bool",
+	Notifications = "bool",
+	LogLevel = "level",
+}
+
+local importSeq = 0
 -- Commands the page is allowed to ask for. Everything is executed by the CLI
 -- on the host; the page never gets a shell, a path or a token.
 local function handlePanelCommand(fn, raw, channel)
@@ -2269,23 +2396,18 @@ local function handlePanelCommand(fn, raw, channel)
 		if not appid or not appid:match("^%d+$") then
 			return '{"ok":false,"text":"invalid app id"}'
 		end
-		local rc = cmdRemove(appid)
-		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false",
-			jsonString(rc == 0 and "removed" or "remove failed"))
+		local rc, text = captureCall(cmdRemove, appid)
+		local done = rc == 0
+		if text == "" then text = done and "removed" or "remove failed" end
+		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
 	elseif fn == "games.import" then
-		local name = panelField(raw, "name")
+		local name = sanitizeImportName(panelField(raw, "name"))
 		local data = panelField(raw, "data")
 		if not name or not data then
 			return '{"ok":false,"text":"missing file"}'
 		end
-		name = name:gsub(".*/", ""):gsub("[^%w%._%-]", "_")
-		if not (name:match("%.lua$") or name:match("%.zip$")) then
-			return '{"ok":false,"text":"only .lua or .zip"}'
-		end
 		local bytes = b64decode(data)
 		if bytes == "" then return '{"ok":false,"text":"empty file"}' end
-		-- A Lua script is stored under its first app id, the name `remove`
-		-- operates on; an archive keeps its own name.
 		if name:match("%.lua$") then
 			local first = bytes:match("addappid%s*%(%s*(%d+)")
 			if first then name = first .. ".lua" end
@@ -2297,10 +2419,75 @@ local function handlePanelCommand(fn, raw, channel)
 		if not file then return '{"ok":false,"text":"cannot write import"}' end
 		file:write(bytes)
 		file:close()
-		local rc = cmdImport(path)
+		local done, text = runImportFile(path)
 		os.remove(path)
-		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false",
-			jsonString(rc == 0 and ("imported " .. name) or "import failed"))
+		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
+	elseif fn == "games.import.begin" then
+		local name = sanitizeImportName(panelField(raw, "name"))
+		local size = panelNumber(raw, "size")
+		if not name then return '{"ok":false,"text":"only .lua or .zip"}' end
+		if not size or size < 1 or size > 8388608 then
+			return '{"ok":false,"text":"file too large (8 MB)"}'
+		end
+		local dir = configDir() .. "/imports"
+		mkdirp(dir)
+		sh("find '" .. dir .. "' -name '*.part' -mmin +60 -delete 2>/dev/null")
+		importSeq = importSeq + 1
+		local upload = string.format("up-%d-%d-%06x", os.time(), importSeq, math.random(0, 16777215))
+		local file = io.open(importStagingPath(upload), "wb")
+		if not file then return '{"ok":false,"text":"cannot stage import"}' end
+		file:close()
+		return string.format('{"ok":true,"upload":%s,"chunk":32768,"max":8388608}', jsonString(upload))
+	elseif fn == "games.import.chunk" then
+		local upload = panelField(raw, "upload")
+		local offset = panelNumber(raw, "offset")
+		local data = panelField(raw, "data")
+		if not validUploadId(upload) or not offset or not data then
+			return '{"ok":false,"text":"bad chunk"}'
+		end
+		local bytes = b64decode(data)
+		if #bytes == 0 or #bytes > 65536 then return '{"ok":false,"text":"bad chunk"}' end
+		local path = importStagingPath(upload)
+		local received = fileSizeOf(path)
+		if not received then return '{"ok":false,"text":"upload expired or unknown"}' end
+		if offset > received then return '{"ok":false,"text":"chunk offset beyond received data"}' end
+		local file = io.open(path, "r+b")
+		if not file then return '{"ok":false,"text":"cannot stage import"}' end
+		file:seek("set", offset)
+		file:write(bytes)
+		file:close()
+		sh("truncate -s " .. (offset + #bytes) .. " '" .. path .. "'")
+		return string.format('{"ok":true,"received":%d}', offset + #bytes)
+	elseif fn == "games.import.commit" then
+		local upload = panelField(raw, "upload")
+		local name = sanitizeImportName(panelField(raw, "name"))
+		local size = panelNumber(raw, "size")
+		if not validUploadId(upload) or not name or not size then
+			return '{"ok":false,"text":"bad commit"}'
+		end
+		local staged = importStagingPath(upload)
+		local received = fileSizeOf(staged)
+		if not received then return '{"ok":false,"text":"upload expired or unknown"}' end
+		if received ~= size then
+			return string.format('{"ok":false,"text":%s}', jsonString(string.format("incomplete upload (%d of %d bytes)", received, size)))
+		end
+		if name:match("%.lua$") then
+			local content = readFile(staged) or ""
+			local first = content:match("addappid%s*%(%s*(%d+)")
+			if first then name = first .. ".lua" end
+		end
+		local dir = configDir() .. "/imports"
+		mkdirp(dir)
+		local path = dir .. "/" .. name
+		if not os.rename(staged, path) then return '{"ok":false,"text":"cannot finish import"}' end
+		local done, text = runImportFile(path)
+		os.remove(path)
+		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
+	elseif fn == "games.import.abort" then
+		local upload = panelField(raw, "upload")
+		if not validUploadId(upload) then return '{"ok":false,"text":"bad upload"}' end
+		os.remove(importStagingPath(upload))
+		return '{"ok":true,"text":"upload cancelled"}'
 	end
 	if fn == "status" then
 		local json = doctorJson(collectDoctor())
@@ -2310,6 +2497,19 @@ local function handlePanelCommand(fn, raw, channel)
 	elseif fn == "config.set" then
 		local key = panelField(raw, "key")
 		local value = panelField(raw, "value")
+		local kind = key and panelConfigKinds[key]
+		if not kind then
+			return '{"ok":false,"text":"unknown setting"}'
+		end
+		if not value then
+			return '{"ok":false,"text":"missing value"}'
+		end
+		if kind == "bool" and value ~= "yes" and value ~= "no" then
+			return '{"ok":false,"text":"expected yes or no"}'
+		end
+		if kind == "level" and (not value:match("^%d+$") or tonumber(value) > 6) then
+			return '{"ok":false,"text":"LogLevel must be 0-6"}'
+		end
 		local done, err = writeConfigValue(key, value)
 		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(err or "saved"))
 	elseif fn == "cloud.status" then
@@ -2318,12 +2518,23 @@ local function handlePanelCommand(fn, raw, channel)
 		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' cloud conflicts 2>&1"))))
 	elseif fn == "cloud.gc" then
 		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' cloud gc 2>&1"))))
+	elseif fn == "cloud.gcApply" then
+		local rc, text = captureCall(cmdCloudGC, true)
+		local done = rc == 0
+		if text == "" then text = done and "done" or "gc failed" end
+		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
 	elseif fn == "logs.save" then
 		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' logs save 2>&1"))))
 	elseif fn == "themes" then
-		local names = {}
-		for name in sh("ls -1 '" .. configDir() .. "/themes' 2>/dev/null"):gmatch("([^\n]+)") do
-			if name:match("%.css$") then table.insert(names, name:gsub("%.css$", "")) end
+		local seen, names = {}, {}
+		for _, dir in ipairs(themeDirs()) do
+			for _, name in ipairs(listFiles(dir, ".css")) do
+				local clean = name:gsub("%.css$", "")
+				if not seen[clean] then
+					seen[clean] = true
+					table.insert(names, clean)
+				end
+			end
 		end
 		table.sort(names)
 		local parts = {}
@@ -2334,8 +2545,13 @@ local function handlePanelCommand(fn, raw, channel)
 		if not name or not name:match("^[%w%-_]+$") then
 			return '{"ok":false,"text":"invalid theme"}'
 		end
-		local css = readFile(configDir() .. "/themes/" .. name .. ".css")
+		local css = nil
+		for _, dir in ipairs(themeDirs()) do
+			css = readFile(dir .. "/" .. name .. ".css")
+			if css then break end
+		end
 		if not css then return '{"ok":false,"text":"theme not found"}' end
+		if #css > 65536 then return '{"ok":false,"text":"theme too large"}' end
 		return string.format('{"ok":true,"css":%s}', jsonString(css))
 	elseif fn == "update.check" then
 		local chosen = channel == "beta" and "beta" or "stable"
@@ -2349,7 +2565,7 @@ end
 local function panelQueueSource(token)
 	return string.format([[(function(){try{localStorage.setItem("ember_host_token",%s)}catch(e){}
 var q=[];try{q=JSON.parse(localStorage.getItem('ember_queue')||'[]')}catch(e){}
-localStorage.setItem('ember_queue','[]');return JSON.stringify(q)})()]], jsonString(token))
+var take=q.slice(0,8);localStorage.setItem('ember_queue',JSON.stringify(q.slice(8)));return JSON.stringify(take)})()]], jsonString(token))
 end
 
 local function panelResultSource(id, payload)
@@ -2367,11 +2583,13 @@ end
 
 -- Read-only data for the panel, pushed once per tick rather than requested
 -- through the page queue. Doctor and cloud are cached so the loop stays cheap.
-local panelCache = { at = 0, json = nil, release = nil, releaseAt = 0, cloud = "", cloudAt = 0 }
+local panelCache = { at = 0, json = nil, release = nil, releaseStable = nil, releaseBeta = nil, releaseAt = 0, cloud = "", cloudAt = 0 }
 local function panelData(channel)
 	local now = os.time()
-	if not panelCache.release or now - panelCache.releaseAt > 300 then
-		panelCache.release = latestRelease(channel)
+	if now - panelCache.releaseAt > 300 then
+		panelCache.releaseStable = latestRelease("stable")
+		panelCache.releaseBeta = latestRelease("beta")
+		panelCache.release = channel == "beta" and panelCache.releaseBeta or panelCache.releaseStable
 		panelCache.releaseAt = now
 	end
 	if now - panelCache.cloudAt > 30 then
@@ -2380,11 +2598,13 @@ local function panelData(channel)
 	end
 	if not panelCache.json or now - panelCache.at > 5 then
 		panelCache.json = string.format(
-			'{"doctor":%s,"config":%s,"installed":%s,"latest":%s,"channel":%s,"cloud":%s,"games":%s}',
-			doctorJson(collectDoctor()), encodeConfig(readConfigMap()),
-			jsonString(installedVersion()),
-			jsonString(panelCache.release and panelCache.release.tag or ""),
-			jsonString(channel), jsonString(panelCache.cloud), gamesArrayJson())
+		'{"doctor":%s,"config":%s,"installed":%s,"latest":%s,"latestStable":%s,"latestBeta":%s,"channel":%s,"cloud":%s,"games":%s}',
+		doctorJson(collectDoctor()), encodeConfig(readConfigMap()),
+		jsonString(installedVersion()),
+		jsonString(panelCache.release and panelCache.release.tag or ""),
+		jsonString(panelCache.releaseStable and panelCache.releaseStable.tag or ""),
+		jsonString(panelCache.releaseBeta and panelCache.releaseBeta.tag or ""),
+		jsonString(channel), jsonString(panelCache.cloud), gamesArrayJson())
 		panelCache.at = now
 	end
 	return panelCache.json
@@ -2527,7 +2747,7 @@ local function cmdUIWatch(interval, quiet)
 					evaluateSource(target.ws, "window.__emberPush(" .. panelData(channel) .. ")")
 					local queued = evaluateSource(target.ws, panelQueueSource(token))
 					if queued and queued ~= "" and queued ~= "[]" then
-						for object in queued:gmatch("{.-}") do
+						for _, object in ipairs(splitQueueObjects(queued)) do
 							local id = panelField(object, "id")
 							local fn = panelField(object, "fn")
 							if id and panelField(object, "token") == token then
@@ -2645,6 +2865,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		cloud_divergences = cloudDivergences,
 		parse_release_manifest = parseReleaseManifest,
 		panel_command = handlePanelCommand,
+		panel_queue_split = splitQueueObjects,
 	}
 end
 
