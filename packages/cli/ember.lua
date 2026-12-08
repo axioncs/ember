@@ -651,8 +651,8 @@ local function doctorJson(rows)
 		if row.state == "fail" then fails = fails + 1
 		elseif row.state == "warn" then warns = warns + 1 end
 		local groupText = row.group and row.group ~= "" and (',"group":' .. jsonString(row.group)) or ""
-		parts[#parts + 1] = string.format('{"label":%s,"value":%s,"state":%s}',
-			jsonString(row.label), jsonString(row.value), jsonString(row.state or "info")) .. groupText
+		parts[#parts + 1] = string.format('{"label":%s,"value":%s,"state":%s%s}',
+			jsonString(row.label), jsonString(row.value), jsonString(row.state or "info"), groupText)
 	end
 	return string.format('{"schema":1,"fails":%d,"warns":%d,"checks":[%s]}',
 		fails, warns, table.concat(parts, ",")), fails

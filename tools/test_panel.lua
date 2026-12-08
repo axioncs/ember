@@ -156,6 +156,7 @@ check("text config value accepted", okTrue(lib.panel_command("config.set",
 local grouped = lib.panel_command("status", "", "stable")
 check("doctor rows grouped client", grouped:find('"group":"Client"', 1, true) ~= nil, true)
 check("doctor rows grouped cloud", grouped:find('"group":"Cloud"', 1, true) ~= nil, true)
+check("doctor group inside check object", grouped:find('"group":"Client"}', 1, true) ~= nil and grouped:find('},"group"', 1, true) == nil, true)
 
 local split = lib.panel_queue_split('{"a":"x}y"},{"b":2}')
 check("queue split count", #split, 2)
