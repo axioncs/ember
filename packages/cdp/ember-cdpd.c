@@ -635,7 +635,7 @@ int main(int argc, char **argv)
 	if (ws_send_text(fd, msg) != 0) {
 		fprintf(stderr, "ember-cdpd: send failed\n");
 	} else {
-		size_t cap = 1 << 20;
+		size_t cap = 8 << 20;
 		char *reply = malloc(cap);
 		if (!reply) {
 			free(msg);

@@ -739,7 +739,7 @@
 			if (st.offset >= st.size) { commitImport(st); return; }
 			var plan = [];
 			var off = st.offset;
-			while (plan.length < 8 && off < st.size) {
+			while (plan.length < 16 && off < st.size) {
 				var len = Math.min(st.chunk, st.size - off);
 				plan.push({ offset: off, length: len });
 				off += len;
@@ -801,8 +801,8 @@
 				input.value = "";
 				return;
 			}
-			if (f.size > 8 * 1024 * 1024) {
-				setStatus(t("failed") + ": file too large (8 MB)", false);
+			if (f.size > 64 * 1024 * 1024) {
+				setStatus(t("failed") + ": file too large (64 MB)", false);
 				input.value = "";
 				return;
 			}
@@ -815,7 +815,7 @@
 				}
 				importState = {
 					file: f, name: f.name, size: f.size,
-					upload: r.upload, chunk: r.chunk || 32768, offset: 0
+					upload: r.upload, chunk: r.chunk || 65536, offset: 0
 				};
 				showImportControls(true, false);
 				setProgress(0, f.size);

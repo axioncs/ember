@@ -82,11 +82,12 @@ check("chunked fixture exceeds 1 MiB", #bigPayload > 1048576, true)
 local bigBegin = lib.panel_command("games.import.begin",
 	string.format('{"name":"big.lua","size":%d}', #bigPayload), "stable")
 check("chunked begin ok", okTrue(bigBegin), true)
+check("chunked begin chunk size", bigBegin:find('"chunk":65536', 1, true) ~= nil, true)
 local bigUpload = bigBegin:match('"upload":"([^"]+)"')
 check("chunked begin returns upload", bigUpload ~= nil, true)
 local bigOffset, bigLast, bigOk = 0, 0, true
 while bigOffset < #bigPayload do
-	local piece = bigPayload:sub(bigOffset + 1, bigOffset + 32768)
+	local piece = bigPayload:sub(bigOffset + 1, bigOffset + 65536)
 	local res = lib.panel_command("games.import.chunk",
 		string.format('{"upload":"%s","offset":%d,"data":"%s"}', bigUpload, bigOffset, b64encode(piece)), "stable")
 	if not okTrue(res) then
@@ -136,7 +137,7 @@ check("abort ok", okTrue(lib.panel_command("games.import.abort",
 check("commit after abort refused", okTrue(lib.panel_command("games.import.commit",
 	string.format('{"upload":"%s","name":"gone.lua","size":4}', goneUpload), "stable")), false)
 check("oversize begin refused", okTrue(lib.panel_command("games.import.begin",
-	'{"name":"big.lua","size":8388609}', "stable")), false)
+	'{"name":"big.lua","size":67108865}', "stable")), false)
 check("bad extension begin refused", okTrue(lib.panel_command("games.import.begin",
 	'{"name":"evil.exe","size":4}', "stable")), false)
 check("traversal upload refused", okTrue(lib.panel_command("games.import.chunk",

@@ -2426,8 +2426,8 @@ local function handlePanelCommand(fn, raw, channel)
 		local name = sanitizeImportName(panelField(raw, "name"))
 		local size = panelNumber(raw, "size")
 		if not name then return '{"ok":false,"text":"only .lua or .zip"}' end
-		if not size or size < 1 or size > 8388608 then
-			return '{"ok":false,"text":"file too large (8 MB)"}'
+		if not size or size < 1 or size > 67108864 then
+			return '{"ok":false,"text":"file too large (64 MB)"}'
 		end
 		local dir = configDir() .. "/imports"
 		mkdirp(dir)
@@ -2437,7 +2437,7 @@ local function handlePanelCommand(fn, raw, channel)
 		local file = io.open(importStagingPath(upload), "wb")
 		if not file then return '{"ok":false,"text":"cannot stage import"}' end
 		file:close()
-		return string.format('{"ok":true,"upload":%s,"chunk":32768,"max":8388608}', jsonString(upload))
+		return string.format('{"ok":true,"upload":%s,"chunk":65536,"max":67108864}', jsonString(upload))
 	elseif fn == "games.import.chunk" then
 		local upload = panelField(raw, "upload")
 		local offset = panelNumber(raw, "offset")
@@ -2565,7 +2565,7 @@ end
 local function panelQueueSource(token)
 	return string.format([[(function(){try{localStorage.setItem("ember_host_token",%s)}catch(e){}
 var q=[];try{q=JSON.parse(localStorage.getItem('ember_queue')||'[]')}catch(e){}
-var take=q.slice(0,8);localStorage.setItem('ember_queue',JSON.stringify(q.slice(8)));return JSON.stringify(take)})()]], jsonString(token))
+var take=q.slice(0,16);localStorage.setItem('ember_queue',JSON.stringify(q.slice(16)));return JSON.stringify(take)})()]], jsonString(token))
 end
 
 local function panelResultSource(id, payload)
