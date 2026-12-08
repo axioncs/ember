@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.8.5
+
+### Updates
+
+- The release publishes `ember-manifest.json` next to the tarball: tag, version,
+  size, sha256 and both download URLs. GitHub serves it at
+  `releases/latest/download/`, so `ember update --check` no longer has to parse
+  the API, though it falls back to the API for older releases.
+- `ember update` runs the installer from the release tag it found, not from the
+  moving `main` branch.
+
 ## v0.8.4
 
 ### Diagnostics

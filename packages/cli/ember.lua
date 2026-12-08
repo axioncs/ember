@@ -851,9 +851,30 @@ local function installedVersion()
 	return text and trim(text) or ""
 end
 
+local function parseReleaseManifest(text)
+	if not text then return nil end
+	local tag = text:match('"tag"%s*:%s*"([^"]+)"')
+	local version = text:match('"version"%s*:%s*"([^"]+)"')
+	local sha = text:match('"sha256"%s*:%s*"([0-9a-f]+)"')
+	if not tag or not version then return nil end
+	return { tag = tag, version = version, sha256 = sha }
+end
+
+-- The release publishes ember-manifest.json with a stable latest/ URL. Fall
+-- back to the GitHub API for older releases that predate the manifest.
+local function latestRelease()
+	local body = sh("curl -fsSL https://github.com/axioncs/ember/releases/latest/download/ember-manifest.json 2>/dev/null")
+	local manifest = parseReleaseManifest(body)
+	if manifest then return manifest end
+	local api = sh("curl -fsSL https://api.github.com/repos/axioncs/ember/releases/latest 2>/dev/null")
+	local tag = api:match('"tag_name"%s*:%s*"([^"]+)"')
+	if tag then return { tag = tag, version = (tag:gsub("^v", "")) } end
+	return nil
+end
+
 local function latestVersion()
-	local body = sh("curl -fsSL https://api.github.com/repos/axioncs/ember/releases/latest 2>/dev/null")
-	return body:match('"tag_name"%s*:%s*"([^"]+)"') or ""
+	local release = latestRelease()
+	return release and release.tag or ""
 end
 
 -- The launcher files belong to the installer, not to ember's state, so the
@@ -1052,7 +1073,9 @@ local function cmdUpdate(checkOnly)
 	local flags = ""
 	local chosen = readFile(dataDir() .. "/install-flags")
 	if chosen then flags = trim(chosen) end
-	local cmd = "curl -fsSL https://raw.githubusercontent.com/axioncs/ember/main/scripts/install.sh | sh"
+	local cmd = string.format(
+		"curl -fsSL https://raw.githubusercontent.com/axioncs/ember/%s/scripts/install.sh | sh",
+		latest ~= "" and latest or "main")
 	if flags ~= "" then cmd = string.format("%s -s -- %s", cmd, flags) end
 	local ok_run = os.execute(cmd)
 	return ok_run == true and 0 or 1
@@ -2295,6 +2318,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		cn_regressions = cnRegressions,
 		cloud_parse_manifest = parseCloudManifest,
 		cloud_divergences = cloudDivergences,
+		parse_release_manifest = parseReleaseManifest,
 	}
 end
 

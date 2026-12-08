@@ -102,6 +102,12 @@ local other = { save1 = { sha = shaB }, save2 = { sha = shaB } }
 check("same-CN divergence", table.concat(lib.cloud_divergences(manifest, other, 7, 7), ","), "save1")
 check("different CN is the CN guard's case", table.concat(lib.cloud_divergences(manifest, other, 7, 8), ","), "")
 
+local release = lib.parse_release_manifest('{"schema":1,"tag":"v0.8.5","version":"0.8.5","sha256":"ab12cd"}')
+check("release tag parsed", release and release.tag, "v0.8.5")
+check("release version parsed", release and release.version, "0.8.5")
+check("release hash parsed", release and release.sha256, "ab12cd")
+check("garbage manifest rejected", lib.parse_release_manifest("not json"), nil)
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)
