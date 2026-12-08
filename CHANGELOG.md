@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.0-beta.12
+
+### Control panel
+
+- Fix host results resolving as undefined in the panel poll loop (the
+  result was deleted from the results map before being passed to the
+  waiting promise). Remove, import and config outcomes now reflect what
+  the host actually did.
+- Import cap raised to 64 MiB with 64 KiB chunks and 16 queued per tick
+  (about 1 MiB per agent tick); the CDP reply cap rises to 8 MiB. Large
+  game archives import with progress instead of "file too large".
+- Config gains core toggles the panel previously hid: ExtendedLogging,
+  PatternCache, AsyncProvision, InjectAllAdvertisedDlc, NotifyInit and
+  WarnHashMissmatch. SmartTickets is a flags field, and
+  AchievementOwnerId and DepotLanguages have no consumer in the core, so
+  those stay out.
+
+
 ## v0.9.0-beta.11
 
 ### Control panel
