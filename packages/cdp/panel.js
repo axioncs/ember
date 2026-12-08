@@ -82,7 +82,7 @@
 		style.textContent = [
 			"#ember-panel-button{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;margin-left:8px;padding:0 4px;",
 			"border-radius:3px;background:transparent;color:#8f98a0;border:1px solid transparent;font:11px 'Motiva Sans',Arial,sans-serif;",
-			"cursor:pointer;pointer-events:auto;z-index:9999;opacity:.85}",
+			"cursor:pointer;pointer-events:auto;z-index:9999;opacity:.85;-webkit-app-region:no-drag;user-select:none}",
 			"#ember-panel-button:hover{background:rgba(255,255,255,.08);color:#c7d5e0;opacity:1}",
 			"#ember-panel-overlay{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;",
 			"z-index:100000;font:13px 'Motiva Sans',Arial,sans-serif;color:#c7d5e0}",

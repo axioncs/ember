@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.0-beta.6
+
+### Control panel
+
+- The menubar button sets `-webkit-app-region: no-drag`. Steam's menubar is a
+  window-drag region; without this the button paints and the overlay opens only
+  through scripted clicks, while real pointer events go to the window.
+
 ## v0.9.0-beta.5
 
 ### Control panel
