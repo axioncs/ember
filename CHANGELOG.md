@@ -1,6 +1,28 @@
 # Changelog
 
-## v0.8.0 (pending)
+## v0.8.1
+
+Core commits `58beff4`, `acc557e`, `f49631b`; ember's CLI, flake and installer changes since `v0.8.0`.
+
+### Cloud saves
+
+- Upload batches are staged before publication: PUTs write to `.ember/staging`,
+  the batch commit verifies blobs and publishes them, and a failed or interrupted
+  batch is discarded. A change number advances only after a successful commit and
+  never moves backwards.
+- `ember cloud push|pull` compares per-app change numbers on both sides and
+  refuses a sync that would roll one back, with the recovery command printed.
+- `rclone sync` excludes local staging so in-flight bytes never reach the remote.
+
+### CLI and config
+
+- `ember doctor --json` emits the same checks as a stable JSON schema;
+  `ui watch` parses both argument orders.
+- The `API` command channel now defaults off when the key is absent, and the
+  config template states the real runtime path, the no-op `SafeMode` key, the
+  optional `ManifestPins` map and the CLI-only cloud keys.
+
+## v0.8.0
 
 Release scope: ember-core commits `b5986b9`, `8809a1c`, plus the CI fixes on
 top of them; ember's flake, installer and CLI changes since `v0.7.9`.

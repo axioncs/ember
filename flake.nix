@@ -45,12 +45,7 @@
       # source in that window — slower, but it cannot install the wrong
       # library. Set the block immediately after each tag, with the hash the
       # release workflow printed.
-      coreRelease = {
-        version = "0.8.0";
-        url =
-          "https://github.com/axioncs/ember/releases/download/v0.8.0/ember-v0.8.0-x86_64-linux.tar.gz";
-        sha256 = "3b5c1d41af64fa397964aa935845556e1a06a49b9865668ec6d6153f820a84a7";
-      };
+      coreRelease = null;
     in
     {
       packages = forAllSystems (
@@ -100,7 +95,7 @@
       checks = forAllSystems (pkgs: {
         cloudstorePut = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cloudstore-put";
-          version = "0.8.0";
+          version = "0.8.1";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake
@@ -111,7 +106,7 @@
         };
         stplugin = pkgs.stdenv.mkDerivation {
           pname = "ember-test-stplugin";
-          version = "0.8.0";
+          version = "0.8.1";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake
