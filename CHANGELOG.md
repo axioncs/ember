@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.9.0-beta.13
+
+### UI agent
+
+- The watch agent no longer exits on its idle/gone grace windows when it
+  runs under systemd (detected via INVOCATION_ID). A fresh agent used to
+  give up after 120 s if Steam had not launched yet, leaving the panel
+  and badge watcher dead until the service was restarted by hand; it
+  now waits for the client indefinitely and survives long quits.
+  Launcher-started agents keep the previous bounded waits.
+
+
 ## v0.9.0-beta.12
 
 ### Control panel
