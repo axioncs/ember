@@ -68,6 +68,12 @@ check("watch quiet only", watchArgs("--quiet", nil), "nil\ttrue")
 check("watch interval only", watchArgs("5", nil), "5\tfalse")
 check("watch no args", watchArgs(nil, nil), "nil\tfalse")
 check("watch bad interval", watchArgs("abc", nil), "nil\tfalse")
+check("watch expires after idle grace", lib.watch_expired(false, 121, 0, false), true)
+check("watch alive inside idle grace", lib.watch_expired(false, 120, 0, false), false)
+check("watch under service never idle-expires", lib.watch_expired(false, 99999, 0, true), false)
+check("watch expires after gone grace", lib.watch_expired(true, 0, 601, false), true)
+check("watch alive inside gone grace", lib.watch_expired(true, 0, 600, false), false)
+check("watch under service survives long quit", lib.watch_expired(true, 0, 99999, true), false)
 
 -- doctor --json: escaping, counts and a stable schema for the control panel.
 local doc, docFails = lib.doctor_json({

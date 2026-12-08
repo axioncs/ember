@@ -2674,6 +2674,12 @@ end
 -- is what makes the badge appear by itself: the launcher starts the agent with
 -- Steam, it re-attaches when a page is created and redraws after a navigation
 -- replaces the header. Exits when the client is gone, so nothing lingers.
+local function watchExpired(seenClient, idleSeconds, goneSeconds, underService)
+	if underService then return false end
+	if seenClient then return goneSeconds > 600 end
+	return idleSeconds > 120
+end
+
 local function cmdUIWatch(interval, quiet)
 	interval = interval or 2
 	local lock = claimAgent()
@@ -2704,6 +2710,7 @@ local function cmdUIWatch(interval, quiet)
 	if not quiet then print("ember ui: watching store pages every " .. interval .. "s") end
 
 	local tiers = {}
+	local underService = os.getenv("INVOCATION_ID") ~= nil and os.getenv("INVOCATION_ID") ~= ""
 	local seen_client, idle, gone = false, 0, 0
 	while true do
 		-- Started by the launcher, which runs before the client is up: give it a
@@ -2717,10 +2724,10 @@ local function cmdUIWatch(interval, quiet)
 		elseif seen_client then
 			gone = gone + 1
 			if gone == 1 then agentLog("client gone; waiting for it to return") end
-			if gone * interval > 600 then break end
+			if watchExpired(seen_client, idle * interval, gone * interval, underService) then break end
 		else
 			idle = idle + 1
-			if idle * interval > 120 then break end
+			if watchExpired(seen_client, idle * interval, gone * interval, underService) then break end
 		end
 
 		-- Resolved every tick: the contract is republished with a new port each
@@ -2872,6 +2879,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		parse_release_manifest = parseReleaseManifest,
 		panel_command = handlePanelCommand,
 		panel_queue_split = splitQueueObjects,
+		watch_expired = watchExpired,
 	}
 end
 
