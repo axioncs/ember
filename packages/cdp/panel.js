@@ -363,11 +363,13 @@
 	// Steam's menubar handles pointer events before a child button sees them.
 	// Capture at the document so the click is ours regardless.
 	function captureButton(ev) {
-		var target = ev.target;
-		if (!target) return;
-		var button = target.id === "ember-panel-button" ? target
-			: (target.closest ? target.closest("#ember-panel-button") : null);
+		var button = document.getElementById("ember-panel-button");
 		if (!button) return;
+		// Steam can leave a transparent layer over the menubar, so the event
+		// target is not always the button. Match by geometry instead.
+		var r = button.getBoundingClientRect();
+		if (ev.clientX < r.left - 2 || ev.clientX > r.right + 2 ||
+			ev.clientY < r.top - 2 || ev.clientY > r.bottom + 2) return;
 		ev.preventDefault();
 		ev.stopPropagation();
 		open();

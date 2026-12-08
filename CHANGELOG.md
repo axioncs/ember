@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.9.0-beta.5
+
+### Control panel
+
+- Click handling matches the button's geometry instead of the event target.
+  Steam covers the menubar with a transparent layer, so the target is not the
+  button even when the pointer is on it; the panel now opens on a real click.
+
 ## v0.9.0-beta.4
 
 ### Control panel
