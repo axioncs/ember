@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.9.1
+
+### Uninstall and package-manager ownership
+
+- `ember uninstall` is no longer destructive: it removes the launchers,
+  user units and payload, but keeps imported apps, config, the manifest
+  store and cloud saves. The new `ember purge` (also
+  `ember uninstall --purge`) is the absolute nuke behind a typed
+  confirmation.
+- On Arch systems where ember comes from the axioncs pacman repository,
+  uninstall and update refuse to self-manage and point at pacman,
+  doctor labels the launcher source `pacman`, the reported version
+  comes from pacman, and the script installer refuses to shadow a
+  pacman-owned install. Same guard shape as the NixOS module.
+
+
 ## v0.9.0
 
 ### Control panel
