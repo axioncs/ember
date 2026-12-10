@@ -1001,11 +1001,29 @@ local function scriptInstallPresent()
 	return false
 end
 
--- Tears ember out of the machine: the imported apps, then the launcher files,
--- then ember's own state.
--- On NixOS none of that is ember's to remove — the module owns it — so this says
--- what to do instead of pretending to succeed.
-local function cmdUninstall()
+local function removeUserUnits()
+	local xdg = os.getenv("XDG_CONFIG_HOME")
+	local unitDir = (xdg and xdg ~= "" and xdg or (home() .. "/.config")) .. "/systemd/user"
+	local changed = false
+	for _, name in ipairs({ "ember-ui-watch.service", "ember-cloud-push.service", "ember-cloud-push.timer" }) do
+		local path = unitDir .. "/" .. name
+		if isFile(path) then
+			ok(("rm -f '%s'"):format(path))
+			changed = true
+		end
+	end
+	if changed then
+		sh("systemctl --user daemon-reload >/dev/null 2>&1 || true")
+		print("removed ember's user units; re-enable them after reinstalling")
+	end
+	return changed
+end
+
+-- Default uninstall removes the program files only: launchers, user units and
+-- the payload in the data dir. Imported apps, config, the manifest store and
+-- cloud saves stay; purge removes those too. NixOS/pacman installs are owned
+-- by their package manager, so both paths refuse there.
+local function cmdUninstall(purge)
 	if isFile("/etc/NIXOS") then
 		print("ember is managed by the NixOS module here; it cannot uninstall itself.")
 		print("")
@@ -1029,13 +1047,28 @@ local function cmdUninstall()
 		return 1
 	end
 
-	print("removing imported apps first ...")
-	cmdRemoveAll()
-	print("")
+	if purge then
+		print("ember purge deletes everything ember owns, including:")
+		print("  - every imported app")
+		print("  - config, manifest store and cloud saves in " .. configDir())
+		print("  - all state in " .. dataDir())
+		io.write("type 'purge' to continue: ")
+		io.flush()
+		local answer = io.read()
+		if not answer or trim(answer) ~= "purge" then
+			print("aborted; nothing removed")
+			return 1
+		end
+		print("removing imported apps first ...")
+		cmdRemoveAll()
+		print("")
+	end
 
 	-- Tarball layout: setup.sh owns the wrapper, the desktop entries and the
 	-- shell rc edits, and its uninstaller is the only thing that knows how to
 	-- undo all three. Hand off rather than keep a second copy of that logic.
+	-- It removes the payload dir but never imported apps or ~/.config/ember,
+	-- which also keeps the default (non-purge) contract on this path.
 	local setup = nil
 	for _, candidate in ipairs({
 		dataDir() .. "/setup.sh",
@@ -1049,7 +1082,23 @@ local function cmdUninstall()
 		-- os.execute, not sh(): the installer's own report is the user's only
 		-- account of what it restored, and capturing it shows nothing at all.
 		local ok_run, how, code = os.execute(("bash '%s' uninstall"):format(setup))
-		if ok_run == true then return 0 end
+		if ok_run == true then
+			if purge then
+				if isDir(dataDir() .. "/system-launcher-backup") then
+					print("kept " .. dataDir() .. "/system-launcher-backup: a launcher")
+					print("restore is still pending; finish it with setup.sh uninstall")
+				else
+					ok(("rm -rf '%s'"):format(dataDir()))
+				end
+				ok(("rm -rf '%s'"):format(configDir()))
+				print("ember purged. Restart Steam so a running client drops the library.")
+			else
+				print("")
+				print("imported apps, config, manifests and cloud saves were kept.")
+				print("remove them too with: ember purge")
+			end
+			return 0
+		end
 		if how == "exit" and type(code) == "number" then return code end
 		return 1
 	end
@@ -1061,24 +1110,34 @@ local function cmdUninstall()
 			print("no ember launcher found to remove")
 		end
 	else
-		-- Neither installer's files are here (a source checkout run from the
-		-- tree). Name what was looked for instead of a script that is not on
-		-- this machine.
 		print("no ember launcher found (looked for ~/.local/bin/steam-ember")
-		print("and wired-steam.desktop); only ember's own state was removed")
+		print("and wired-steam.desktop)")
 	end
+
+	removeUserUnits()
 
 	local data = dataDir()
-	for _, name in ipairs({
-		"ember-core.so", "ember-library-inject.so", "ember.lua", "VERSION",
-		"install-flags", "ember-cdpd", "badge.js", "cache", "cloud", "ui-agent.log",
-	}) do
-		ok(("rm -rf '%s/%s'"):format(data, name))
+	if purge then
+		ok(("rm -rf '%s'"):format(data))
+		ok(("rm -rf '%s'"):format(configDir()))
+	else
+		for _, name in ipairs({
+			"ember-core.so", "ember-library-inject.so", "ember.lua", "VERSION",
+			"install-flags", "ember-cdpd", "badge.js", "panel.js",
+		}) do
+			ok(("rm -rf '%s/%s'"):format(data, name))
+		end
+		ok(("rmdir '%s' 2>/dev/null"):format(data))
 	end
-	ok(("rmdir '%s' 2>/dev/null"):format(data))
 
 	print("")
-	print("ember is removed. Restart Steam so a running client drops the library.")
+	if purge then
+		print("ember purged. Restart Steam so a running client drops the library.")
+	else
+		print("ember removed; imported apps, config, manifests and cloud saves were kept.")
+		print("remove those too with: ember purge")
+		print("Restart Steam so a running client drops the library.")
+	end
 	return 0
 end
 
@@ -2889,7 +2948,8 @@ ember — Steam library tooling
   ember doctor [--json]             check the whole stack (JSON for tooling)
   ember logs save [path]            write a scrubbed log bundle for support
   ember update [--check] [--channel stable|beta]  update to the latest release
-  ember uninstall                    remove ember itself, apps and all
+  ember uninstall [--purge]          remove ember; imported apps, config and saves stay
+  ember purge                        nuke everything, apps/config/saves included
 
   Apps the account owns are never touched by remove or remove all.
 ]=])
@@ -2957,7 +3017,9 @@ elseif command == "logs" then
 	end
 	os.exit(usage() and 0 or 1)
 elseif command == "uninstall" then
-	os.exit(cmdUninstall())
+	os.exit(cmdUninstall(arg[2] == "--purge"))
+elseif command == "purge" then
+	os.exit(cmdUninstall(true))
 else
 	usage()
 	os.exit(command == nil and 0 or 1)
