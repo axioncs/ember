@@ -1,0 +1,23 @@
+name: notify-pkgs
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch to axioncs/pkgs
+        env:
+          GH_TOKEN: ${{ secrets.PKGS_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          gh api repos/axioncs/pkgs/dispatches \
+            -f event_type=release \
+            -f "client_payload[package]=ember" \
+            -f "client_payload[version]=${TAG#v}"
