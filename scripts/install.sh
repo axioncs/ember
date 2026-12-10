@@ -266,6 +266,10 @@ case "${ID:-} ${ID_LIKE:-}" in
 	*) die "unsupported distribution: ${PRETTY_NAME:-unknown} (Arch and Fedora only)" ;;
 esac
 
+if [ "$FAMILY" = arch ] && command -v pacman >/dev/null 2>&1 && pacman -Q ember >/dev/null 2>&1; then
+	die "ember is managed by pacman here. Update with 'sudo pacman -Syu'; remove the package with 'sudo pacman -R ember' before using this installer."
+fi
+
 say "distribution: $FAMILY"
 
 need_pkgs() {

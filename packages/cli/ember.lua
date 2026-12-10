@@ -57,6 +57,11 @@ local function appsDir()
 	return (xdg and xdg ~= "" and xdg or (home() .. "/.local/share")) .. "/applications"
 end
 
+local function pacmanManaged()
+	return ok("command -v pacman >/dev/null 2>&1")
+		and ok("pacman -Q ember >/dev/null 2>&1")
+end
+
 local function stplugDir() return steamRoot() .. "/config/stplug-in" end
 local function storeDir() return configDir() .. "/manifests" end
 local function depotCacheDir() return steamRoot() .. "/depotcache" end
@@ -597,25 +602,28 @@ local function collectDoctor()
 	-- older install is still redirecting the vanilla client.
 	do
 		local isNixos = isFile("/etc/NIXOS")
+		local isPacman = pacmanManaged()
 		local bin = binDir()
 		local wired = appsDir() .. "/wired-steam.desktop"
 		local steamEntry = appsDir() .. "/steam.desktop"
 		local launcher = trim(sh("command -v steam-ember 2>/dev/null"))
 		local source
 		if launcher ~= "" then
-			source = isNixos and "nixos module" or "script installer"
+			source = isNixos and "nixos module" or (isPacman and "pacman" or "script installer")
 		end
 
 		if source then
 			line("launcher", "steam-ember present (" .. source .. ")", "ok")
 		elseif isNixos then
 			line("launcher", "steam-ember not on PATH - is programs.ember.enable set?", "warn")
+		elseif isPacman then
+			line("launcher", "steam-ember not on PATH - reinstall with pacman -S ember", "warn")
 		else
 			line("launcher", "steam-ember not on PATH - re-run the installer", "warn")
 		end
 
 		if not isNixos then
-			if isFile(wired) then
+			if isFile(wired) or (isPacman and isFile("/usr/share/applications/wired-steam.desktop")) then
 				line("desktop entry", "Wired Steam present", "ok")
 			else
 				line("desktop entry", "Wired Steam missing - menu launches cannot start ember", "warn")
@@ -858,6 +866,10 @@ local function installedVersion()
 	-- A NixOS install has no data-dir VERSION; the CLI package path carries it.
 	local fromStore = scriptDir():match("ember%-cli%-([^/]+)/share/ember")
 	if fromStore then return fromStore end
+	if pacmanManaged() then
+		local ver = trim(sh("pacman -Q ember 2>/dev/null")):match("^ember%s+(%S+)")
+		if ver then return (ver:gsub("-%d+$", "")) end
+	end
 	return ""
 end
 
@@ -1006,6 +1018,17 @@ local function cmdUninstall()
 		return 1
 	end
 
+	if pacmanManaged() then
+		print("ember is managed by pacman here; it cannot uninstall itself.")
+		print("")
+		print("  remove imported apps:  ember remove all")
+		print("  then:                  sudo pacman -R ember")
+		print("")
+		print("  config and manifests in ~/.config/ember survive a pacman")
+		print("  removal; only the packaged files under /usr go away.")
+		return 1
+	end
+
 	print("removing imported apps first ...")
 	cmdRemoveAll()
 	print("")
@@ -1066,6 +1089,12 @@ local function cmdUpdate(checkOnly, channel)
 	if isFile("/etc/NIXOS") then
 		print("ember is managed by the NixOS module here.")
 		print("  cd ~/nixos && nix flake update ember && nh os switch ~/nixos")
+		return 1
+	end
+
+	if pacmanManaged() then
+		print("ember is managed by pacman here.")
+		print("  sudo pacman -Syu")
 		return 1
 	end
 
