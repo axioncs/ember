@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Control panel
+
+- The Games import file picker no longer defaults to `*.lua`: Steam's
+  CEF dialog turned the picker's `accept` list into one filter per
+  extension and selected the first, hiding `.zip` files until the
+  filter was switched by hand. The picker is now unfiltered, so
+  `.lua` and `.zip` files show together; anything else picked is
+  rejected by the panel (and re-checked host-side).
+
 ## v0.9.1
 
 ### Uninstall and package-manager ownership

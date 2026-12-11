@@ -556,7 +556,10 @@
 		var input = el("input");
 		input.type = "file";
 		input.id = "ember-import-file";
-		input.accept = ".lua,.zip";
+		// No accept attribute: Steam's CEF dialog turns each accept token
+		// into its own filter and defaults to the first (*.lua), hiding
+		// .zip files until switched by hand. Unfiltered, both show at
+		// once; the change handler and the host reject anything else.
 		input.setAttribute("aria-label", t("gamesImport"));
 		bar.appendChild(input);
 		main.appendChild(bar);
