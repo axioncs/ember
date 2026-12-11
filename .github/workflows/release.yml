@@ -90,3 +90,17 @@ jobs:
             dist/*.tar.gz
             dist/*.sha256
             dist/ember-manifest.json
+
+      # Dispatch from here, not via a release:published workflow: this
+      # release is created with GITHUB_TOKEN, and token-triggered events
+      # do not start workflow runs, so a notify workflow never fires.
+      - name: notify axioncs/pkgs
+        env:
+          GH_TOKEN: ${{ secrets.PKGS_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          gh api repos/axioncs/pkgs/dispatches \
+            -f event_type=release \
+            -f "client_payload[package]=ember" \
+            -f "client_payload[version]=${TAG#v}"
