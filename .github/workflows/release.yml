@@ -20,7 +20,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            git g++ make pkg-config ca-certificates \
+            git g++ make pkg-config ca-certificates curl \
             zlib1g-dev libssl-dev libcurl4-openssl-dev
 
       - uses: actions/checkout@v4
@@ -96,11 +96,12 @@ jobs:
       # do not start workflow runs, so a notify workflow never fires.
       - name: notify axioncs/pkgs
         env:
-          GH_TOKEN: ${{ secrets.PKGS_TOKEN }}
+          PKGS_TOKEN: ${{ secrets.PKGS_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           set -eu
-          gh api repos/axioncs/pkgs/dispatches \
-            -f event_type=release \
-            -f "client_payload[package]=ember" \
-            -f "client_payload[version]=${TAG#v}"
+          curl -fsS -X POST \
+            -H "Authorization: Bearer ${PKGS_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/axioncs/pkgs/dispatches \
+            -d "{\"event_type\":\"release\",\"client_payload\":{\"package\":\"ember\",\"version\":\"${TAG#v}\"}}"
