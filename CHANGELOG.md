@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.9.3
+
+### Steam client 1797451042
+
+- Re-derived the pattern catalog against the 2026-12-17 Steam client
+  (steamclient.so build id 59231c09, steamui.so 649409cc). The update
+  invalidated eight required signatures, which aborted the catalog on
+  startup and left Steam running unmodified with ember inert. The new
+  entries restore every hook, along with the optional ownership, compat
+  manager, license-refresh, manifest-dependency and appinfo-cache
+  locators whose members moved.
+
 ## v0.9.2
 
 ### Control panel
