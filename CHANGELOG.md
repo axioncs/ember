@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.9.5
+
+### Library visibility
+
+- Added games now reach the library after a restart even when the boot-time
+  live appinfo request is deferred. That request is the only step that loads
+  added apps into the running client, and it was always deferred at startup
+  because the client's app manager latches at the first IPC frame after login;
+  once license processing completed the deferred request died for the whole
+  session, so the games were provisioned into ember's cache but never shown.
+  The pending request is now retried from the latch itself.
+
 ## v0.9.4
 
 ### Stability and log hygiene

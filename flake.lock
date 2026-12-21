@@ -3,11 +3,11 @@
     "ember-core": {
       "flake": false,
       "locked": {
-        "lastModified": 1797850339,
-        "narHash": "sha256-5//ShVrKXV+SfFzL1WA911y6VTN8kJRByZ83zOcd0Ps=",
+        "lastModified": 1797858000,
+        "narHash": "sha256-6Cx7/FkXAAsUwRalZ6Ql2LDlnlQYBXG31Z5mTldFsJk=",
         "ref": "ember",
-        "rev": "972aedf65599af377984910dd5b53caff667cbe5",
-        "revCount": 1275,
+        "rev": "c8ef3f1007661889872072f15bd09ff8ff076ae9",
+        "revCount": 1276,
         "type": "git",
         "url": "https://github.com/axioncs/ember-core"
       },
