@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.9.6
+
+### Live additions
+
+- Importing a game while Steam runs now shows it in the library without a
+  restart, on clients whose appinfo cache is sharded. The hot-add
+  provisioning refresh was gated on a monolithic `appcache/appinfo.vdf`;
+  with a sharded cache the gate returned empty, added apps were never
+  refreshed, stayed metadata-pending forever, and the publish step spliced
+  into a vdf that does not exist — so live additions silently did nothing
+  and only a restart delivered them. The refresh now runs regardless, and
+  the publish step delivers through the prepared base (package 0 + license
+  reconciliation); the client fetches the app's appinfo via PICS, which the
+  provisioned cache answers.
+
 ## v0.9.5
 
 ### Library visibility
