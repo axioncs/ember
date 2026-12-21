@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.9.4
+
+### Stability and log hygiene
+
+- The DLC snapshot no longer aborts on the first invalid cache pair: a
+  rejected pair is skipped, the remaining apps are collected, and the
+  set is re-collected after every async provisioning pass. One stale pair
+  could empty the discovered DLC set at boot, and the ticket stamp reads
+  that set — the cause of the recurring `failed to update ownership
+  ticket (Access Denied)` on installed pack DLCs (Cyberpunk's
+  2060310/2138330/2441600).
+- A missing monolithic `appinfo.vdf` is no longer reported as a boot
+  fault: the client stores appinfo in `appcache/appinfo/` shards, and the
+  log names that layout instead (CM/PICS provisioning stays active).
+- `ember doctor`'s ownership check works again: the core logs
+  `Ticket: Captured SteamID` at the capture site — the string the check
+  has grepped for since the core replacement dropped it.
+- Config loading no longer errors on empty `DlcData`/`DenuvoGames` keys
+  (optional containers; the shipped default leaves them empty), and the
+  remaining `Missing key(s)` notify names the keys.
+- The IPC frame trace moved from INFO to DEBUG (it was 99.5% of the log),
+  and the log rotates at 32 MB instead of growing without bound.
+- Removed the vestigial `SteamUI::BuildCompleteAppOverviewChange` pattern:
+  no consumer reads it and it is not resolvable in the current client, so
+  its "dependent feature disabled" warning no longer fires every boot.
+
 ## v0.9.3
 
 ### Steam client 1797451042
