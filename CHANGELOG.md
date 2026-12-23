@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.9.7
+
+### Pattern catalog
+
+- Refreshed the x86_64 pattern catalog for the December 2026 Steam client
+  update. `CUser` member layout shifted by +0x38 (compat manager
+  0x4D18 → 0x4D50, license list 0x2620 → 0x2658, pending-license count
+  0x251C → 0x2554), invalidating four signatures
+  (`CUser::m_CompatManager`, `CUser::ProcessPendingLicenseUpdates`,
+  `CUser::NotifyLicensesUpdated`,
+  `IClientUser::IsUserSubscribedAppInTicket`). On the new
+  `steamclient.so` the core aborted with `Required pattern ... not found`
+  after injection, so nothing was hooked and added games stopped
+  unlocking until the core was rebuilt.
+
 ## v0.9.6
 
 ### Live additions

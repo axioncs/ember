@@ -5,7 +5,7 @@
 
 stdenv.mkDerivation {
   pname = "ember-cdp";
-  version = "0.9.6";
+  version = "0.9.7";
 
   src = ./.;
   dontConfigure = true;
