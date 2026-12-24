@@ -33,7 +33,11 @@ case "$1" in
     esac
     ;;
   sync)
-    printf 'synced\n' >> "$EMBER_STUB_LOG"
+    # The confirmation flow plans with a dry-run first; only the real sync
+    # belongs in the log.
+    if [ "${2:-}" != "--dry-run" ]; then
+      printf 'synced\n' >> "$EMBER_STUB_LOG"
+    fi
     ;;
   *) exit 1 ;;
 esac

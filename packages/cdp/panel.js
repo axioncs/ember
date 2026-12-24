@@ -55,6 +55,13 @@
 			importing: "Importing", importProgress: "Import progress",
 			appsPins: "app(s), pin(s)",
 			saves: "Saves", backup: "Backup", push: "Push", pull: "Pull", preview: "Preview", history: "History",
+			reviewTitle: "Sync review", dirPush: "this machine → remote", dirPull: "remote → this machine",
+			pushCopies: "files to upload", pullCopies: "files to download", delCount: "files to delete",
+			delRemoteWarn: "DANGER — this sync deletes these files on the remote:",
+			delLocalWarn: "DANGER — this sync deletes these local files:",
+			confirmSync: "Confirm and sync", continueBtn: "Continue",
+			planChanged: "The sync plan changed since the review — review the updated plan below.",
+			opCancelled: "Cancelled",
 			scanning: "Scanning for saves…", noSaves: "No saves detected",
 			restore: "Restore", restoreQuestion: "Restore this title?",
 			snapshotNote: "Current saves are copied to ludusavi-pre-restore first."
@@ -77,6 +84,13 @@
 			importing: "Importando", importProgress: "Progresso da importação",
 			appsPins: "app(s), pin(s)",
 			saves: "Salvas", backup: "Fazer cópia", push: "Enviar", pull: "Baixar", preview: "Prévia", history: "Histórico",
+			reviewTitle: "Revisão da sincronização", dirPush: "desta máquina → remoto", dirPull: "do remoto → desta máquina",
+			pushCopies: "arquivos para enviar", pullCopies: "arquivos para baixar", delCount: "arquivos para apagar",
+			delRemoteWarn: "PERIGO — esta sincronização apaga estes arquivos no remoto:",
+			delLocalWarn: "PERIGO — esta sincronização apaga estes arquivos locais:",
+			confirmSync: "Confirmar e sincronizar", continueBtn: "Continuar",
+			planChanged: "O plano de sincronização mudou desde a revisão — revise o plano atualizado abaixo.",
+			opCancelled: "Cancelado",
 			scanning: "Procurando saves…", noSaves: "Nenhum save detectado",
 			restore: "Restaurar", restoreQuestion: "Restaurar este jogo?",
 			snapshotNote: "Os saves atuais serão copiados para ludusavi-pre-restore antes."
@@ -1033,6 +1047,8 @@
 		function stale() { return !overlay || currentTab !== "saves"; }
 
 		var bar = el("div", "ember-field");
+		var review = el("div");
+		review.style.display = "none";
 		var list = el("div");
 		var out = el("pre", "ember-pre", "");
 		out.style.display = "none";
@@ -1134,13 +1150,92 @@
 			});
 		}
 
+		function clearReview() {
+			review.textContent = "";
+			review.style.display = "none";
+		}
+		function pathLines(paths, truncated) {
+			var lines = [];
+			var cap = Math.min(paths.length, 10);
+			for (var i = 0; i < cap; i++) lines.push("  " + paths[i]);
+			if (paths.length > cap || truncated) {
+				lines.push("  ... " + Math.max(paths.length - cap, 0) + (truncated ? "+" : "") + " more");
+			}
+			return lines.join("\n");
+		}
+		function renderPlan(p, execFn, previewFn) {
+			clearReview();
+			out.style.display = "none";
+			review.style.display = "";
+			var lines = [];
+			lines.push(t("reviewTitle") + " — " + (p.direction === "push" ? t("dirPush") : t("dirPull")));
+			lines.push((p.direction === "push" ? t("pushCopies") : t("pullCopies")) + ": " + p.copies);
+			lines.push(t("delCount") + ": " + p.deletes);
+			if (p.copies > 0) {
+				lines.push("");
+				lines.push(pathLines(p.copyPaths || [], p.copyPathsTruncated));
+			}
+			if (p.deletes > 0) {
+				lines.push("");
+				lines.push(p.direction === "push" ? t("delRemoteWarn") : t("delLocalWarn"));
+				lines.push(pathLines(p.deletePaths || [], p.deletePathsTruncated));
+			}
+			var body = el("pre", "ember-pre", "");
+			body.textContent = lines.join("\n");
+			review.appendChild(body);
+			var actions = el("div", "ember-field");
+			var cancelBtn = el("button", "ember-btn secondary", t("cancel"));
+			cancelBtn.type = "button";
+			cancelBtn.addEventListener("click", function () {
+				clearReview();
+				showText(t("opCancelled"));
+			});
+			var go = makeButton(p.destructive ? t("confirmSync") : t("continueBtn"), actions, function () {
+				cancelBtn.disabled = true;
+				clearReview();
+				showText(t("loading"));
+				send(execFn, { approve: p.planId }).then(function (r) {
+					setBusy(false);
+					if (stale()) return;
+					if (r && r.ok) {
+						showText((r.text && r.text !== "") ? r.text : t("saved"), false);
+						send("saves.scan").then(function (r2) {
+							if (stale()) return;
+							if (r2 && r2.ok !== false) renderGames(r2.games || []);
+						});
+					} else if (r && r.planChanged) {
+						announce(t("planChanged"));
+						startPreview(previewFn, execFn);
+					} else {
+						showText((r && r.text) || t("failed"), true);
+					}
+				});
+			}, p.destructive ? "ember-btn danger" : "ember-btn secondary");
+			actions.appendChild(cancelBtn);
+			review.appendChild(actions);
+		}
+		function startPreview(previewFn, execFn) {
+			showText(t("loading"));
+			send(previewFn).then(function (r) {
+				setBusy(false);
+				if (stale()) return;
+				if (!r || r.ok === false) {
+					clearReview();
+					showText((r && r.text) || t("failed"), true);
+					return;
+				}
+				renderPlan(r, execFn, previewFn);
+			});
+		}
+
 		makeButton(t("refresh"), bar, function () { doScan(); });
-		makeButton(t("push"), bar, function () { runCloudOp("cloud.push"); });
-		makeButton(t("pull"), bar, function () { runCloudOp("cloud.pull"); });
+		makeButton(t("push"), bar, function () { startPreview("cloud.pushPreview", "cloud.pushExecute"); });
+		makeButton(t("pull"), bar, function () { startPreview("cloud.pullPreview", "cloud.pullExecute"); });
 		makeButton(t("preview"), bar, function () { runCloudOp("cloud.pushDryRun"); });
 		makeButton(t("history"), bar, function () { runCloudOp("cloud.history"); });
 		makeButton(t("status"), bar, function () { runCloudOp("cloud.status"); });
 		main.appendChild(bar);
+		main.appendChild(review);
 		main.appendChild(list);
 		main.appendChild(out);
 		setBusy(true);

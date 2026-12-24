@@ -165,8 +165,8 @@ out9=$(lua "$cli" cloud restore "Some Game" 2>&1) || v_code=$?
 v_code=${v_code:-0}
 check "restore with backup content exits zero" "test $v_code -eq 0"
 check "restore ran after inspection" "test -f '$work/restored'"
-check "verification summary reported" "printf '%s' \"\$out9\" | grep -q 'verified: 1 file(s), 10 B'"
-check "verification recorded in history" "grep -q 'verified 1 file(s)' '$oplog'"
+check "source-check summary reported" "printf '%s' \"\$out9\" | grep -q 'backup source checked: 1 file(s), 10 B'"
+check "source check recorded in history" "grep -q 'backup source checked: 1 file(s)' '$oplog'"
 rm -f "$work/restored" "$oplog"
 printf 'broken' > "$store/ludusavi/Some Game/save2.dat"
 chmod 000 "$store/ludusavi/Some Game/save2.dat"

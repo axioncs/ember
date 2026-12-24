@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+### Destructive sync protection
+
+- A sync that would delete files now requires explicit approval on every
+  surface. The CLI shows the full preview — what would upload or download
+  and exactly which files would be deleted on the far side — then asks for
+  confirmation at an interactive terminal; non-interactive runs refuse
+  unless `--yes` opts in explicitly. Non-destructive syncs run as before,
+  with no added friction, and `--dry-run` is unchanged.
+- The panel's Push/Pull buttons follow review → confirm → execute: a
+  structured plan (direction, counts, affected paths, destructive flag) is
+  rendered for review; only when files will be deleted does a danger-styled
+  confirmation appear, explaining the consequence before the button.
+  English and Portuguese labels included.
+- Stale approvals never execute: before running, the operation re-runs its
+  guards under the sync lock, regenerates the plan from the same dry-run
+  invocation shape, and compares it against the approved fingerprint. A
+  changed plan is refused and re-presented for review — the CLI prints the
+  updated preview, the panel re-renders the review. The lock is released on
+  success, refusal, cancellation and interruption alike.
+- The raw panel commands (`cloud.push`, `cloud.pull`) keep working but
+  refuse destructive syncs without approval; previews and approvals flow
+  through the structured endpoints instead. All existing safety mechanisms —
+  foreign-account refusal, change-number regression, divergence checks, the
+  lock and its stale takeover, the operations.log exclusion — run ahead of
+  any confirmation and apply to previews too.
+- Terminology correction from the previous entry: the restore check reports
+  `backup source checked: N file(s), SIZE`. The old `verified:` wording could
+  imply restored game files had been verified; ember inspects the backup
+  source only and says exactly that.
+
+### Save management
+
 - **Post-restore verification.** Before restoring, a title's backup tree is
   inspected: file count, total bytes, zero-byte files, and anything that
   cannot be read. An unreadable file is an unambiguous corruption signal —
@@ -10,7 +42,8 @@
   and points at the re-backup command. A missing title directory only warns:
   the directory name matching the title is an assumption, and ludusavi's own
   state decides what a restore can use. Every successful restore reports and
-  records `verified: N file(s), SIZE` in its output and history entry.
+  records `backup source checked: N file(s), SIZE` in its output and history
+  entry.
 
 ## v0.10.0-beta.2
 

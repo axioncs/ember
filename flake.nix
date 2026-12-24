@@ -131,6 +131,7 @@
             pkgs.gnused
             pkgs.findutils
             pkgs.rclone
+            pkgs.util-linux
           ];
           buildPhase = ''
             runHook preBuild
@@ -143,6 +144,8 @@
             TMPDIR=$(mktemp -d) sh tools/test_save_restore.sh
             TMPDIR=$(mktemp -d) sh tools/test_cloud_dryrun.sh
             TMPDIR=$(mktemp -d) sh tools/test_sync_lock.sh
+            TMPDIR=$(mktemp -d) sh tools/test_cloud_confirm.sh
+            TMPDIR=$(mktemp -d) sh tools/test_cloud_conflicts.sh
             runHook postBuild
           '';
           installPhase = "mkdir -p $out && touch $out/passed";

@@ -1800,9 +1800,11 @@ local function releaseSyncLock()
 	os.remove(syncLockPath())
 end
 
-local function cmdCloudPush(dryRun)
-	if not cloudReady(true) then return 1 end
-	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
+-- The push/pull guards verbatim, extracted so the CLI, the panel preview and
+-- the panel execute surfaces run exactly the same checks. Refusals keep
+-- writing their own explanations to stderr.
+local function cloudPushGuards(dst)
+	if not cloudReady(true) then return false end
 
 	-- sync makes the remote match the local store, so anything already there
 	-- that ember did not put there is deleted. Refuse when the remote belongs to
@@ -1829,29 +1831,98 @@ local function cmdCloudPush(dryRun)
 			io.stderr:write("ember: match this machine. Move them aside first:\n")
 			io.stderr:write("ember:   rclone move " .. dst .. " " .. dst .. "old\n")
 			io.stderr:write("ember: or set CloudFolder to an empty folder of its own.\n")
-			return 1
+			return false
 		end
 	end
 
 	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(dst), "push"), "push") then
-		return 1
+		return false
 	end
 	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), cloudSnapshotRemote(dst))) then
-		return 1
+		return false
 	end
+	return true
+end
 
-	if dryRun then
-		local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' --exclude /operations.log '"
-			.. src .. "' '" .. dst .. "' 2>&1"))
-		local uploads, deletes = parseDryRun(out)
-		renderDryRun("pushing", src, dst, uploads, deletes,
+local function cloudPullGuards(src)
+	if not cloudReady(false) then return false end
+	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(src), "pull"), "pull") then
+		return false
+	end
+	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), cloudSnapshotRemote(src))) then
+		return false
+	end
+	return true
+end
+
+-- What a sync would do right now: the same rclone invocation shape the real
+-- sync uses (same excludes), parsed into sorted upload/download and delete
+-- lists. Preview and revalidation both go through here, so what was reviewed
+-- and what is compared are computed identically.
+local function syncPlan(src, dst)
+	local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' --exclude /operations.log '"
+		.. src .. "' '" .. dst .. "' 2>&1"))
+	local uploads, deletes = parseDryRun(out)
+	table.sort(uploads)
+	table.sort(deletes)
+	return { uploads = uploads, deletes = deletes }
+end
+
+-- Identifies an approved plan. Any difference in direction, transferred paths
+-- or deleted paths changes it: what the user reviewed is what must run.
+local function planFingerprint(direction, uploads, deletes)
+	return direction .. "|" .. table.concat(uploads, "\n") .. "|" .. table.concat(deletes, "\n")
+end
+
+-- Confirmation rule, shared by every surface: a sync that would delete files
+-- needs explicit approval. --yes supplies it; an interactive terminal is
+-- asked; anything else refuses rather than deleting unreviewed. Non-
+-- destructive syncs never reach here.
+local function confirmDestructive(label, src, dst, plan, opt, uploadName, deleteName)
+	renderDryRun(label, src, dst, plan.uploads, plan.deletes, uploadName, deleteName)
+	if opt.yes then return true end
+	if opt.noPrompt or not ok("test -t 0") then
+		io.stderr:write("ember: this sync would delete files; refusing without explicit ")
+		io.stderr:write("confirmation. Review it with --dry-run, or pass --yes.\n")
+		return false
+	end
+	io.stdout:write("delete the listed file(s)? type 'yes' to continue: ")
+	io.stdout:flush()
+	local answer = trim(io.read("*l") or "")
+	if answer ~= "y" and answer ~= "yes" then
+		print("cancelled")
+		return false
+	end
+	return true
+end
+
+local function cmdCloudPush(opt)
+	opt = opt or {}
+	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
+	if not cloudPushGuards(dst) then return 1 end
+	if opt.dryRun then
+		local plan = syncPlan(src, dst)
+		renderDryRun("pushing", src, dst, plan.uploads, plan.deletes,
 			"would upload (new or modified)", "would delete from remote")
 		return 0
 	end
-
+	local plan = syncPlan(src, dst)
+	if #plan.deletes > 0 and not confirmDestructive("pushing", src, dst, plan, opt,
+			"would upload (new or modified)", "would delete from remote") then
+		return 1
+	end
+	local approved = planFingerprint("push", plan.uploads, plan.deletes)
 	local locked, lockErr = acquireSyncLock()
 	if not locked then
 		io.stderr:write("ember: " .. lockErr .. "\n")
+		return 1
+	end
+	local recheck = syncPlan(src, dst)
+	if planFingerprint("push", recheck.uploads, recheck.deletes) ~= approved then
+		releaseSyncLock()
+		io.stderr:write("ember: the sync plan changed since you confirmed; nothing synced\n")
+		renderDryRun("pushing", src, dst, recheck.uploads, recheck.deletes,
+			"would upload (new or modified)", "would delete from remote")
 		return 1
 	end
 	print("pushing " .. src .. " -> " .. dst)
@@ -1863,27 +1934,89 @@ local function cmdCloudPush(dryRun)
 	return code and 0 or 1
 end
 
-local function cmdCloudPull(dryRun)
-	if not cloudReady(false) then return 1 end
-	local src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
-	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(src), "pull"), "pull") then
-		return 1
-	end
-	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), cloudSnapshotRemote(src))) then
-		return 1
-	end
-	if dryRun then
-		local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' --exclude /operations.log '"
-			.. src .. "' '" .. dst .. "' 2>&1"))
-		local uploads, deletes = parseDryRun(out)
-		renderDryRun("pulling", src, dst, uploads, deletes,
-			"would download (new or modified)", "would delete locally")
-		return 0
-	end
+-- The execute half of the panel flow. Re-runs the guards, takes the lock,
+-- regenerates the plan under it, and compares against the fingerprint the
+-- user approved. rc 2 means the plan changed: the UI re-previews and asks
+-- again; a different plan is never executed against an old approval.
+local function cmdCloudPushExecute(approve)
+	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
+	if not cloudPushGuards(dst) then return 1 end
 	local locked, lockErr = acquireSyncLock()
 	if not locked then
 		io.stderr:write("ember: " .. lockErr .. "\n")
 		return 1
+	end
+	local plan = syncPlan(src, dst)
+	if planFingerprint("push", plan.uploads, plan.deletes) ~= tostring(approve or "") then
+		releaseSyncLock()
+		io.stderr:write("ember: the sync plan changed since it was approved; nothing executed\n")
+		renderDryRun("pushing", src, dst, plan.uploads, plan.deletes,
+			"would upload (new or modified)", "would delete from remote")
+		return 2
+	end
+	print("pushing " .. src .. " -> " .. dst)
+	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
+	local out = pipe:read("a")
+	local code = pipe:close()
+	releaseSyncLock()
+	print(trim(out or ""))
+	return code and 0 or 1
+end
+
+local function cmdCloudPull(opt)
+	opt = opt or {}
+	local src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
+	if not cloudPullGuards(src) then return 1 end
+	if opt.dryRun then
+		local plan = syncPlan(src, dst)
+		renderDryRun("pulling", src, dst, plan.uploads, plan.deletes,
+			"would download (new or modified)", "would delete locally")
+		return 0
+	end
+	local plan = syncPlan(src, dst)
+	if #plan.deletes > 0 and not confirmDestructive("pulling", src, dst, plan, opt,
+			"would download (new or modified)", "would delete locally") then
+		return 1
+	end
+	local approved = planFingerprint("pull", plan.uploads, plan.deletes)
+	local locked, lockErr = acquireSyncLock()
+	if not locked then
+		io.stderr:write("ember: " .. lockErr .. "\n")
+		return 1
+	end
+	local recheck = syncPlan(src, dst)
+	if planFingerprint("pull", recheck.uploads, recheck.deletes) ~= approved then
+		releaseSyncLock()
+		io.stderr:write("ember: the sync plan changed since you confirmed; nothing synced\n")
+		renderDryRun("pulling", src, dst, recheck.uploads, recheck.deletes,
+			"would download (new or modified)", "would delete locally")
+		return 1
+	end
+	print("pulling " .. src .. " -> " .. dst)
+	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
+	local out = pipe:read("a")
+	local code = pipe:close()
+	releaseSyncLock()
+	print(trim(out or ""))
+	return code and 0 or 1
+end
+
+-- The pull half of the panel execute flow; see cmdCloudPushExecute.
+local function cmdCloudPullExecute(approve)
+	local src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
+	if not cloudPullGuards(src) then return 1 end
+	local locked, lockErr = acquireSyncLock()
+	if not locked then
+		io.stderr:write("ember: " .. lockErr .. "\n")
+		return 1
+	end
+	local plan = syncPlan(src, dst)
+	if planFingerprint("pull", plan.uploads, plan.deletes) ~= tostring(approve or "") then
+		releaseSyncLock()
+		io.stderr:write("ember: the sync plan changed since it was approved; nothing executed\n")
+		renderDryRun("pulling", src, dst, plan.uploads, plan.deletes,
+			"would download (new or modified)", "would delete locally")
+		return 2
 	end
 	print("pulling " .. src .. " -> " .. dst)
 	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
@@ -2990,7 +3123,7 @@ local function restoreTitle(title)
 	else
 		verify = "no backup directory found for this title"
 	end
-	out = out .. "\n\nverified: " .. verify
+	out = out .. "\n\nbackup source checked: " .. verify
 	local detail
 	if snap.count and snap.count > 0 then
 		out = out .. "\n\npre-restore snapshot: " .. snap.path .. "/" .. title
@@ -2999,7 +3132,7 @@ local function restoreTitle(title)
 		out = out .. "\n\n(no current saves were snapshotted)"
 		detail = "no saves snapshotted"
 	end
-	detail = detail .. " | verified " .. verify
+	detail = detail .. " | backup source checked: " .. verify
 	if backup.files == 0 and backup.exists then
 		out = out .. "\n(the backup tree held no files)"
 	elseif not backup.exists then
@@ -3067,6 +3200,42 @@ local function cmdCloudBackupAll()
 	end
 	print(string.format("%d backed up, %d failed", okCount, failCount))
 	return failCount == 0 and 0 or 1
+end
+
+-- Structured plan for the panel review flow: the same guards and the same
+-- sync invocation the CLI uses, returned as data. Path lists are capped so a
+-- huge store cannot bloat the page's queue; counts stay exact.
+local function jsonArray(items, cap)
+	cap = cap or 100
+	local parts = {}
+	for i = 1, math.min(#items, cap) do
+		parts[#parts + 1] = jsonString(items[i])
+	end
+	return "[" .. table.concat(parts, ",") .. "]"
+end
+
+local function cloudPlanJson(direction)
+	local src, dst, passed, guardText
+	if direction == "push" then
+		src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
+		passed, guardText = captureCall(cloudPushGuards, dst)
+	else
+		src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
+		passed, guardText = captureCall(cloudPullGuards, src)
+	end
+	if not passed then
+		return string.format('{"ok":false,"stage":"validating","text":%s}',
+			jsonString(guardText ~= "" and guardText or "cloud sync is not ready"))
+	end
+	local plan = syncPlan(src, dst)
+	return string.format(
+		'{"ok":true,"direction":%s,"destructive":%s,"copies":%d,"deletes":%d,'
+		.. '"copyPaths":%s,"copyPathsTruncated":%s,"deletePaths":%s,"deletePathsTruncated":%s,"planId":%s}',
+		jsonString(direction), #plan.deletes > 0 and "true" or "false",
+		#plan.uploads, #plan.deletes,
+		jsonArray(plan.uploads), #plan.uploads > 100 and "true" or "false",
+		jsonArray(plan.deletes), #plan.deletes > 100 and "true" or "false",
+		jsonString(planFingerprint(direction, plan.uploads, plan.deletes)))
 end
 
 -- Commands the page is allowed to ask for. Everything is executed by the CLI
@@ -3229,21 +3398,34 @@ local function handlePanelCommand(fn, raw, channel)
 		return string.format('{"ok":%s,"stage":%s,"text":%s}', r.ok and "true" or "false",
 			jsonString(r.stage), jsonString(r.text))
 	elseif fn == "cloud.push" then
-		local rc, text = captureCall(cmdCloudPush)
+		-- The raw command refuses destructive syncs without approval; the
+		-- panel drives previews and approvals through the structured flow.
+		local rc, text = captureCall(cmdCloudPush, { noPrompt = true })
 		local done = rc == 0
 		if text == "" then text = done and "synced" or "push failed" end
 		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
 	elseif fn == "cloud.pull" then
-		local rc, text = captureCall(cmdCloudPull)
+		local rc, text = captureCall(cmdCloudPull, { noPrompt = true })
 		local done = rc == 0
 		if text == "" then text = done and "synced" or "pull failed" end
 		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
 	elseif fn == "cloud.pushDryRun" then
-		local rc, text = captureCall(cmdCloudPush, true)
+		local rc, text = captureCall(cmdCloudPush, { dryRun = true })
 		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
 	elseif fn == "cloud.pullDryRun" then
-		local rc, text = captureCall(cmdCloudPull, true)
+		local rc, text = captureCall(cmdCloudPull, { dryRun = true })
 		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
+	elseif fn == "cloud.pushPreview" or fn == "cloud.pullPreview" then
+		return cloudPlanJson(fn == "cloud.pushPreview" and "push" or "pull")
+	elseif fn == "cloud.pushExecute" or fn == "cloud.pullExecute" then
+		local direction = fn == "cloud.pushExecute" and "push" or "pull"
+		local approve = panelField(raw, "approve")
+		local execute = direction == "push" and cmdCloudPushExecute or cmdCloudPullExecute
+		local rc, text = captureCall(execute, approve)
+		local done = rc == 0
+		if text == "" then text = done and "synced" or (direction .. " failed") end
+		return string.format('{"ok":%s,"planChanged":%s,"text":%s}',
+			done and "true" or "false", rc == 2 and "true" or "false", jsonString(text))
 	elseif fn == "cloud.history" then
 		local rc, text = captureCall(cmdCloudHistory, 20)
 		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
@@ -3715,16 +3897,16 @@ local function cmdCloudSaveOp(op, ...)
 	local done = ok_run == true
 	if op == "restore" and title and backupInfo then
 		if backupInfo.exists then
-			print(string.format("verified: %d file(s), %s",
+			print(string.format("backup source checked: %d file(s), %s",
 				backupInfo.files, humanSize(backupInfo.bytes)))
 		else
-			print("verified: no backup directory found for this title")
+			print("backup source checked: no backup directory found for this title")
 		end
 	end
 	if title then
 		local detail = restoreDetail or ""
 		if op == "restore" and backupInfo then
-			detail = detail .. " | verified "
+			detail = detail .. " | backup source checked: "
 				.. (backupInfo.exists
 					and string.format("%d file(s), %s", backupInfo.files, humanSize(backupInfo.bytes))
 					or "no backup directory found for this title")
@@ -3767,8 +3949,12 @@ elseif command == "ui" then
 elseif command == "cloud" then
 	local sub = arg[2]
 	if sub == "setup" then os.exit(cmdCloudSetup())
-	elseif sub == "push" then os.exit(cmdCloudPush(arg[3] == "--dry-run"))
-	elseif sub == "pull" then os.exit(cmdCloudPull(arg[3] == "--dry-run"))
+	elseif sub == "push" or sub == "pull" then
+		local opt = {}
+		for i = 3, #arg do
+			if arg[i] == "--dry-run" then opt.dryRun = true elseif arg[i] == "--yes" then opt.yes = true end
+		end
+		os.exit(sub == "push" and cmdCloudPush(opt) or cmdCloudPull(opt))
 	elseif sub == "status" then os.exit(cmdCloudStatus())
 	elseif sub == "conflicts" then os.exit(cmdCloudConflicts())
 	elseif sub == "resolve" then os.exit(cmdCloudResolve(arg[3], arg[4]))

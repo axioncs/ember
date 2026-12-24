@@ -61,7 +61,7 @@ check "pull preview names the download" "printf '%s' \"\$out2\" | grep -q 'would
 check "pull preview names the local deletion" "printf '%s' \"\$out2\" | grep -q 'would delete locally'"
 
 # 3. A real push after the preview performs the sync the preview described.
-push_out=$(lua "$cli" cloud push 2>&1) || true
+push_out=$(lua "$cli" cloud push --yes 2>&1) || true
 check "real push synced the new save" "test -f '$remote/710463858/504230/blobs/sha-a'"
 check "real push removed the stale remote file" "test ! -f '$remote/710463858/504230/blobs/sha-c'"
 
