@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (v0.10.0)
+## v0.10.0-beta.2
 
 ### Save management
 
