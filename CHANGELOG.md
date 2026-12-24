@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Post-restore verification.** Before restoring, a title's backup tree is
+  inspected: file count, total bytes, zero-byte files, and anything that
+  cannot be read. An unreadable file is an unambiguous corruption signal —
+  restoring from it would write garbage back into game directories — so it
+  refuses the restore before the snapshot or ludusavi runs, names the files,
+  and points at the re-backup command. A missing title directory only warns:
+  the directory name matching the title is an assumption, and ludusavi's own
+  state decides what a restore can use. Every successful restore reports and
+  records `verified: N file(s), SIZE` in its output and history entry.
+
 ## v0.10.0-beta.2
 
 ### Save management

@@ -157,6 +157,28 @@ check "retention cap holds" "test $ancient_count -eq 999"
 hist0=$(lua "$cli" cloud history 0 2>&1) || hist0_code=$?
 check "history clamps a zero limit" "printf '%s' \"\$hist0\" | grep -q 'Fresh Save'"
 
+# 9. Verification: a readable backup tree reports what was checked; an
+# unreadable file refuses the restore before anything is touched.
+rm -f "$work/restored" "$work/calls.log" "$oplog"
+printf 'save-bytes' > "$store/ludusavi/Some Game/save1.dat"
+out9=$(lua "$cli" cloud restore "Some Game" 2>&1) || v_code=$?
+v_code=${v_code:-0}
+check "restore with backup content exits zero" "test $v_code -eq 0"
+check "restore ran after inspection" "test -f '$work/restored'"
+check "verification summary reported" "printf '%s' \"\$out9\" | grep -q 'verified: 1 file(s), 10 B'"
+check "verification recorded in history" "grep -q 'verified 1 file(s)' '$oplog'"
+rm -f "$work/restored" "$oplog"
+printf 'broken' > "$store/ludusavi/Some Game/save2.dat"
+chmod 000 "$store/ludusavi/Some Game/save2.dat"
+out9b=$(lua "$cli" cloud restore "Some Game" 2>&1) || vb_code=$?
+vb_code=${vb_code:-0}
+check "unreadable backup refuses the restore" "test $vb_code -ne 0"
+check "refusal names the unreadable files" "printf '%s' \"\$out9b\" | grep -q 'unreadable file'"
+check "nothing restored from a corrupt backup" "test ! -f '$work/restored'"
+check "corrupt refusal is recorded" "grep -q 'restore.*failed' '$oplog'"
+chmod 644 "$store/ludusavi/Some Game/save2.dat" 2>/dev/null || true
+rm -f "$store/ludusavi/Some Game/save1.dat" "$store/ludusavi/Some Game/save2.dat"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d test(s) failed\n' "$failures"
   exit 1

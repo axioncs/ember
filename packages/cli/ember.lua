@@ -2907,6 +2907,41 @@ local function backupTitle(title)
 	return { ok = done, stage = done and "completed" or "backup", text = res.out }
 end
 
+-- Filesystem facts about a title's backup tree, no ludusavi semantics: what
+-- is there, how much, and what cannot be read. Unreadable files are an
+-- unambiguous corruption signal — a restore from them writes garbage back
+-- into game directories — so they refuse the restore. A missing title
+-- directory only warns: the directory name matching the title is an
+-- assumption, and ludusavi's own state decides what a restore can use.
+local function inspectBackupTree(dir)
+	local info = { exists = isDir(dir), files = 0, bytes = 0, empty = 0, unreadable = {} }
+	if not info.exists then return info end
+	local stack = { dir }
+	while #stack > 0 do
+		local d = table.remove(stack)
+		for name in sh("ls -1A '" .. d .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+			if name ~= "." and name ~= ".." then
+				local path = d .. "/" .. name
+				if isDir(path) then
+					table.insert(stack, path)
+				else
+					info.files = info.files + 1
+					local f = io.open(path, "rb")
+					if not f then
+						table.insert(info.unreadable, name)
+					else
+						local size = f:seek("end") or 0
+						f:close()
+						info.bytes = info.bytes + size
+						if size == 0 then info.empty = info.empty + 1 end
+					end
+				end
+			end
+		end
+	end
+	return info
+end
+
 local function restoreTitle(title)
 	if type(title) ~= "string" or title == "" or #title > 120 or title:find("\n") then
 		return { ok = false, stage = "validating", text = "invalid title" }
@@ -2914,6 +2949,18 @@ local function restoreTitle(title)
 	local dest = cloudRoot() .. "/ludusavi"
 	if not isDir(dest) then
 		return { ok = false, stage = "validating", text = "no backups in the cloud store yet" }
+	end
+	local backup = inspectBackupTree(dest .. "/" .. title)
+	if #backup.unreadable > 0 then
+		local names = {}
+		for i = 1, math.min(#backup.unreadable, 5) do
+			table.insert(names, backup.unreadable[i])
+		end
+		if #backup.unreadable > #names then table.insert(names, "...") end
+		return { ok = false, stage = "checking",
+			text = "backup contains unreadable file(s), nothing restored: "
+				.. table.concat(names, ", ")
+				.. "\nre-back up the title first: ember cloud backup \"" .. title .. "\"" }
 	end
 	local snap = snapshotBeforeRestore(title)
 	if snap.error then
@@ -2934,6 +2981,16 @@ local function restoreTitle(title)
 	end
 	local done = res.rc == 0
 	local out = res.out
+	local verify
+	if backup.exists then
+		verify = string.format("%d file(s), %s", backup.files, humanSize(backup.bytes))
+		if backup.empty > 0 then
+			verify = verify .. string.format(", %d zero-byte", backup.empty)
+		end
+	else
+		verify = "no backup directory found for this title"
+	end
+	out = out .. "\n\nverified: " .. verify
 	local detail
 	if snap.count and snap.count > 0 then
 		out = out .. "\n\npre-restore snapshot: " .. snap.path .. "/" .. title
@@ -2941,6 +2998,12 @@ local function restoreTitle(title)
 	else
 		out = out .. "\n\n(no current saves were snapshotted)"
 		detail = "no saves snapshotted"
+	end
+	detail = detail .. " | verified " .. verify
+	if backup.files == 0 and backup.exists then
+		out = out .. "\n(the backup tree held no files)"
+	elseif not backup.exists then
+		out = out .. "\n(ludusavi decided what it could restore)"
 	end
 	recordOperation("restore", title, done and "ok" or "failed", detail)
 	return { ok = done, stage = done and "completed" or "restore", text = out }
@@ -3581,6 +3644,7 @@ local function cmdCloudSaveOp(op, ...)
 	-- there is nothing to snapshot; say so instead of implying coverage.
 	local title
 	local restoreDetail
+	local backupInfo
 	for _, a in ipairs({ ... }) do
 		if not tostring(a):match("^%-%-") then
 			title = tostring(a)
@@ -3588,6 +3652,21 @@ local function cmdCloudSaveOp(op, ...)
 		end
 	end
 	if op == "restore" and title then
+		backupInfo = inspectBackupTree(cloudRoot() .. "/ludusavi/" .. title)
+		if #backupInfo.unreadable > 0 then
+			recordOperation("restore", title, "failed", "unreadable backup files")
+			io.stderr:write("ember: backup contains unreadable file(s), nothing restored:\n")
+			for i = 1, math.min(#backupInfo.unreadable, 5) do
+				io.stderr:write("ember:   " .. backupInfo.unreadable[i] .. "\n")
+			end
+			io.stderr:write("ember: re-back up the title first: ember cloud backup \"")
+			io.stderr:write(title .. "\"\n")
+			return 1
+		end
+		if not backupInfo.exists then
+			io.stderr:write("ember: no backup directory found for this title; ")
+			io.stderr:write("ludusavi decides what it can restore.\n")
+		end
 		local snap = snapshotBeforeRestore(title)
 		if snap.error then
 			recordOperation("restore", title, "failed", snap.error)
@@ -3634,9 +3713,24 @@ local function cmdCloudSaveOp(op, ...)
 	print("ember: selection and confirmation happen inside ludusavi.")
 	local ok_run = os.execute(cmd)
 	local done = ok_run == true
+	if op == "restore" and title and backupInfo then
+		if backupInfo.exists then
+			print(string.format("verified: %d file(s), %s",
+				backupInfo.files, humanSize(backupInfo.bytes)))
+		else
+			print("verified: no backup directory found for this title")
+		end
+	end
 	if title then
+		local detail = restoreDetail or ""
+		if op == "restore" and backupInfo then
+			detail = detail .. " | verified "
+				.. (backupInfo.exists
+					and string.format("%d file(s), %s", backupInfo.files, humanSize(backupInfo.bytes))
+					or "no backup directory found for this title")
+		end
 		recordOperation(op, title, done and "ok" or "failed",
-			done and restoreDetail or ("ludusavi " .. op .. " failed"))
+			done and detail or ("ludusavi " .. op .. " failed"))
 	end
 	return done and 0 or 1
 end
