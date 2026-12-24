@@ -56,10 +56,10 @@
       # `channel` option selects it, and a beta tag never disturbs stable
       # consumers. null means build the current ember-core input.
       coreReleaseBeta = {
-        version = "0.10.0-beta.1";
+        version = "0.10.0-beta.2";
         url =
-          "https://github.com/axioncs/ember/releases/download/v0.10.0-beta.1/ember-v0.10.0-beta.1-x86_64-linux.tar.gz";
-        sha256 = "c69c10e9b76efd4a54d0f9c143298053e70bf4418b8aa6c1fd8b1da189e51d8a";
+          "https://github.com/axioncs/ember/releases/download/v0.10.0-beta.2/ember-v0.10.0-beta.2-x86_64-linux.tar.gz";
+        sha256 = "52bc2d1f6c90718a4192b4ed16ec742b98e4bc955197a5cf4a45a687552e5701";
       };
     in
     {
