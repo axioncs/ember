@@ -22,7 +22,7 @@
 # soname at runtime, from the container that already has them. So the artifact
 # is installed as-is and nothing is patched.
 let
-  targeted = if release != null then release.version else "0.10.0-beta";
+  targeted = if release != null then release.version else "0.10.0-beta.1";
 
   common = {
     pname = "ember-core";

@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.10.0-beta.1
+
+### Saves tab
+
+- Per-title **Restore**, behind an inline confirmation. Before restoring, the
+  host snapshots the current saves into `<store>/ludusavi-pre-restore/<Title>`
+  — a sibling of the backup store, because ludusavi folds repeated backups of
+  a title into one entry, and snapshotting into the store would destroy the
+  very backup the restore applies. A snapshot that fails for a real reason
+  aborts the restore; zero detected saves proceeds, since there is nothing to
+  protect either way.
+- `cloud status` now excludes every `ludusavi*` tree from both sides of the
+  local-vs-remote comparison, so pre-restore snapshots stay invisible to save
+  accounting exactly like backups do.
+
 ## v0.10.0-beta
 
 ### Doctor

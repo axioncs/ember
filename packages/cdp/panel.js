@@ -55,7 +55,9 @@
 			importing: "Importing", importProgress: "Import progress",
 			appsPins: "app(s), pin(s)",
 			saves: "Saves", backup: "Backup", push: "Push", pull: "Pull",
-			scanning: "Scanning for saves…", noSaves: "No saves detected"
+			scanning: "Scanning for saves…", noSaves: "No saves detected",
+			restore: "Restore", restoreQuestion: "Restore this title?",
+			snapshotNote: "Current saves are copied to ludusavi-pre-restore first."
 		},
 		pt: {
 			panel: "ember", status: "Estado", config: "Configuração", cloud: "Saves na nuvem",
@@ -75,7 +77,9 @@
 			importing: "Importando", importProgress: "Progresso da importação",
 			appsPins: "app(s), pin(s)",
 			saves: "Salvas", backup: "Fazer cópia", push: "Enviar", pull: "Baixar",
-			scanning: "Procurando saves…", noSaves: "Nenhum save detectado"
+			scanning: "Procurando saves…", noSaves: "Nenhum save detectado",
+			restore: "Restaurar", restoreQuestion: "Restaurar este jogo?",
+			snapshotNote: "Os saves atuais serão copiados para ludusavi-pre-restore antes."
 		}
 	}[lang];
 
@@ -1012,8 +1016,8 @@
 			savesBusy = v;
 			for (var i = 0; i < buttons.length; i++) buttons[i].disabled = v;
 		}
-		function makeButton(label, parent, onClick) {
-			var b = el("button", "ember-btn secondary", label);
+		function makeButton(label, parent, onClick, cls) {
+			var b = el("button", cls || "ember-btn secondary", label);
 			b.type = "button";
 			b.addEventListener("click", function () {
 				if (savesBusy) return;
@@ -1030,19 +1034,48 @@
 		var list = el("div");
 		var out = el("pre", "ember-pre", "");
 		out.style.display = "none";
+		var lastGames = [];
+		var pendingRestore = null;
 		function showText(text) {
 			out.style.display = "";
 			out.textContent = text || "";
 			announce(text || "");
 		}
+		function refreshRows() { renderGames(lastGames); }
+
+		function fireBackup(name) {
+			showText(t("loading"));
+			send("saves.backup", { title: name }).then(function (rb) {
+				if (stale()) { setBusy(false); return; }
+				showText((rb && rb.text) || t("failed"));
+				// Stay busy through the rescan so no second operation can
+				// start while one is still landing.
+				send("saves.scan").then(function (r2) {
+					setBusy(false);
+					if (stale()) return;
+					if (r2 && r2.ok !== false) renderGames(r2.games || []);
+				});
+			});
+		}
+
+		function fireRestore(name) {
+			pendingRestore = null;
+			showText(t("loading"));
+			send("saves.restore", { title: name }).then(function (r) {
+				setBusy(false);
+				if (stale()) return;
+				showText((r && r.text) || t("failed"));
+			});
+		}
 
 		function renderGames(games) {
+			lastGames = games || [];
 			list.textContent = "";
-			if (!games || !games.length) {
+			if (!lastGames.length) {
 				list.appendChild(el("div", "ember-note", t("noSaves")));
 				return;
 			}
-			games.forEach(function (g) {
+			lastGames.forEach(function (g) {
 				var row = el("div");
 				row.style.cssText = "display:flex;align-items:center;gap:10px;padding:3px 0;border-bottom:1px solid #2a2d34";
 				var name = el("span", "", g.name || "?");
@@ -1051,20 +1084,24 @@
 				var size = el("span", "ember-note", g.size || "");
 				row.appendChild(name);
 				row.appendChild(size);
-				makeButton(t("backup"), row, function () {
-					showText(t("loading"));
-					send("saves.backup", { title: g.name }).then(function (rb) {
-						if (stale()) return;
-						showText((rb && rb.text) || t("failed"));
-						// Stay busy through the rescan so no second backup can
-						// start while one is still landing.
-						send("saves.scan").then(function (r2) {
-							setBusy(false);
-							if (stale()) return;
-							if (r2 && r2.ok !== false) renderGames(r2.games || []);
-						});
+				if (pendingRestore === g.name) {
+					row.appendChild(el("span", "ember-note", t("restoreQuestion") + " " + t("snapshotNote")));
+					makeButton(t("restore"), row, function () { fireRestore(g.name); }, "ember-btn danger");
+					makeButton(t("cancel"), row, function () {
+						pendingRestore = null;
+						setBusy(false);
+						refreshRows();
 					});
-				});
+				} else {
+					makeButton(t("backup"), row, function () { fireBackup(g.name); });
+					makeButton(t("restore"), row, function () {
+						pendingRestore = g.name;
+						// The click wrapper raised busy; a pure view change must
+						// lower it again or Confirm/Cancel would be dead buttons.
+						setBusy(false);
+						refreshRows();
+					}, "ember-btn danger");
+				}
 				list.appendChild(row);
 			});
 		}

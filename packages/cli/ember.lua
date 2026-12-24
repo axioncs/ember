@@ -407,6 +407,12 @@ local function saveGamesFromPreview(text)
 	return games
 end
 
+-- Ludusavi's summary lines report "Games: <n>" after an operation. Pure over
+-- the text so fixtures drive it; nil when the line is absent.
+local function backupGameCount(text)
+	return tonumber((text or ""):match("Games:%s*(%d+)"))
+end
+
 -- A preview scan writes nothing; --force-free and read-only by design. The
 -- timeout keeps a hung filesystem scan from blocking the panel host forever.
 local function savesScan()
@@ -1814,9 +1820,10 @@ local function cmdCloudStatus()
 	local apps, blobs, bytes = 0, 0, 0
 	for account in sh("ls -1 '" .. store .. "' 2>/dev/null"):gmatch("([^\n]+)") do
 		local accountPath = store .. "/" .. account
-		-- The ludusavi backup subtree lives in the store for syncing; it is
-		-- not an account of saves and must not be counted as one.
-		if account ~= "ludusavi" and isDir(accountPath) then
+		-- The ludusavi backup trees live in the store for syncing (backups and
+		-- their pre-restore snapshots); they are not accounts of saves and must
+		-- not be counted as one. The prefix is ember's reserved namespace.
+		if account:sub(1, 8) ~= "ludusavi" and isDir(accountPath) then
 			for app in sh("ls -1 '" .. accountPath .. "' 2>/dev/null"):gmatch("([^\n]+)") do
 				local appPath = accountPath .. "/" .. app
 				if isDir(appPath) then
@@ -1858,9 +1865,9 @@ local function cmdCloudStatus()
 			-- `--format sp` separates the two fields with ';'.
 			local size = line:match("^([%d]+);")
 			local relPath = line:match("^%d+;(.*)$") or ""
-			-- Excluding the ludusavi subtree here too keeps both sides of the
+			-- Excluding the ludusavi trees here too keeps both sides of the
 			-- local-vs-remote comparison alike.
-			if size and relPath:sub(1, 9) ~= "ludusavi/" then
+			if size and not relPath:match("^ludusavi[/%-]") then
 				remoteBytes = remoteBytes + tonumber(size)
 				remoteCount = remoteCount + 1
 			end
@@ -2839,6 +2846,50 @@ local function handlePanelCommand(fn, raw, channel)
 		if #out > 4000 then out = out:sub(1, 4000) end
 		return string.format('{"ok":%s,"text":%s}', rcText == "0" and "true" or "false",
 			jsonString(out))
+	elseif fn == "saves.restore" then
+		local title = panelField(raw, "title")
+		if not title or title == "" or #title > 120 or title:find("\n") then
+			return '{"ok":false,"text":"invalid title"}'
+		end
+		local have = trim(sh("command -v ludusavi 2>/dev/null"))
+		if have == "" then
+			return '{"ok":false,"text":"ludusavi not found on PATH"}'
+		end
+		local dest = cloudRoot() .. "/ludusavi"
+		if not isDir(dest) then
+			return '{"ok":false,"text":"no backups in the cloud store yet"}'
+		end
+		local quoted = "'" .. title:gsub("'", "'\\''") .. "'"
+		-- The snapshot goes to a SIBLING directory, not the backup store:
+		-- ludusavi folds repeated backups of a title into one "." entry, so
+		-- snapshotting into the store would destroy the very backup the
+		-- restore is about to apply.
+		local safety = cloudRoot() .. "/ludusavi-pre-restore"
+		local snap = sh("timeout 600 '" .. have .. "' backup --force --path '" .. safety
+			.. "' " .. quoted .. " </dev/null 2>&1; echo EMBER-EXIT:$?")
+		local snapRc = snap:match("EMBER%-EXIT:(%d+)%s*$") or "1"
+		local snapOut = (snap:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
+		local count = backupGameCount(snapOut)
+		-- Strict on ambiguity: a snapshot that failed for a real reason must
+		-- not be followed by an unprotected overwrite. Zero detected saves is
+		-- the one failure that may proceed — there is nothing to protect.
+		if snapRc ~= "0" and count ~= 0 then
+			if #snapOut > 1500 then snapOut = snapOut:sub(1, 1500) end
+			return string.format('{"ok":false,"text":%s}',
+				jsonString("pre-restore snapshot failed, nothing restored:\n" .. snapOut))
+		end
+		local wrapped = sh("timeout 600 '" .. have .. "' restore --force --path '" .. dest
+			.. "' " .. quoted .. " </dev/null 2>&1; echo EMBER-EXIT:$?")
+		local rcText = wrapped:match("EMBER%-EXIT:(%d+)%s*$") or "1"
+		local out = (wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
+		if #out > 4000 then out = out:sub(1, 4000) end
+		if count and count > 0 then
+			out = out .. "\n\npre-restore snapshot: " .. safety .. "/" .. title
+		else
+			out = out .. "\n\n(no current saves were snapshotted)"
+		end
+		return string.format('{"ok":%s,"text":%s}', rcText == "0" and "true" or "false",
+			jsonString(out))
 	elseif fn == "cloud.push" then
 		return string.format('{"ok":true,"text":%s}',
 			jsonString(trim(sh("'" .. selfCli() .. "' cloud push 2>&1"))))
@@ -3201,6 +3252,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		class_from_od = classFromOd,
 		patterns_verdict = patternsVerdict,
 		save_games_from_preview = saveGamesFromPreview,
+		backup_game_count = backupGameCount,
 		panel_command = handlePanelCommand,
 		panel_queue_split = splitQueueObjects,
 		watch_expired = watchExpired,

@@ -131,8 +131,10 @@ ember cloud restore "Celeste"    # put a backup back
 
 Backups land in `~/.config/ember/cloud/ludusavi`, inside the same store
 `push`/`pull` sync, so they follow you between machines too. The control
-panel has a **Saves** tab that lists detected titles with their sizes and
-backs one up with a click.
+panel has a **Saves** tab that lists detected titles with their sizes,
+backs one up with a click, and restores it behind a confirmation — the
+current saves are snapshotted to `ludusavi-pre-restore` first, so a
+restore is always reversible.
 
 `push` makes the remote match your machine, so a save you delete locally is
 deleted remotely too. `pull` does the reverse. If two machines edited the same

@@ -182,6 +182,12 @@ check("preview second size", pg[2].size, "22.91 KiB")
 check("preview empty text", #lib.save_games_from_preview(""), 0)
 check("preview nil input", #lib.save_games_from_preview(nil), 0)
 
+-- backupGameCount: the "Games: <n>" summary line, nil when absent.
+check("game count one", lib.backup_game_count("Overall:\n  Games: 1 [+1]\n  Size: 22.91 KiB"), 1)
+check("game count zero", lib.backup_game_count("  Games: 0 [+0]"), 0)
+check("game count absent", lib.backup_game_count("no summary here"), nil)
+check("game count nil input", lib.backup_game_count(nil), nil)
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)
