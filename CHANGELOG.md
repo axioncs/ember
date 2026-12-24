@@ -23,7 +23,14 @@
   newest operations first; the panel's Saves tab carries a History button.
   The log is excluded from sync: mirroring one append-only file between
   machines would last-write-wins each other's history, and a machine's own
-  operations are local truth.
+  operations are local truth. The log keeps its newest 1000 records; past
+  the cap it is rewritten with only those, which also drops any malformed
+  lines. A history limit below 1 is clamped, not silently empty.
+- **Batch backup.** `ember cloud backup --all` backs up every title the save
+  scan detects, one captured ludusavi run per title. A failing title does
+  not abort the rest: the run reports `N backed up, M failed`, exits
+  non-zero when anything failed, and each title is recorded individually in
+  the history log.
 
 ### Panel and CLI consistency
 

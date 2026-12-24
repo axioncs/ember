@@ -2832,26 +2832,6 @@ local function snapshotBeforeRestore(title)
 	}
 end
 
--- Operation history: one TAB-separated record per line, appended to
--- operations.log at the store root. Backups, restores and their snapshots are
--- the operations worth auditing; a restore's record names its snapshot, so
--- undo is one --path away. The log is excluded from sync: two machines
--- mirroring one append-only file would last-write-wins each other's history,
--- and a machine's own operations are local truth.
-local function recordOperation(op, title, outcome, detail)
-	local root = cloudRoot()
-	if not isDir(root) then return end
-	local function flat(s)
-		return ((s or ""):gsub("[\t\r\n]", " ")):gsub("%s+$", "")
-	end
-	local line = string.format("%d\t%s\t%s\t%s\t%s\n",
-		os.time(), op, flat(title), outcome, flat(detail):sub(1, 200))
-	local f = io.open(root .. "/operations.log", "a")
-	if not f then return end
-	f:write(line)
-	f:close()
-end
-
 -- Pure over the operations log: <epoch> TAB <op> TAB <title> TAB <outcome>
 -- TAB <detail>. Malformed lines are skipped, not guessed at.
 local function parseOperationLog(text)
@@ -2870,6 +2850,47 @@ local function parseOperationLog(text)
 		end
 	end
 	return rows
+end
+
+-- How many records operations.log keeps. The log is rewritten only once it
+-- outgrows the cap, keeping the newest records; the rewrite drops malformed
+-- lines too, so the file heals itself over time.
+local OPERATIONS_RETENTION = 1000
+
+-- Operation history: one TAB-separated record per line, appended to
+-- operations.log at the store root. Backups, restores and their snapshots are
+-- the operations worth auditing; a restore's record names its snapshot, so
+-- undo is one --path away. The log is excluded from sync: two machines
+-- mirroring one append-only file would last-write-wins each other's history,
+-- and a machine's own operations are local truth.
+local function recordOperation(op, title, outcome, detail)
+	local root = cloudRoot()
+	if not isDir(root) then return end
+	local path = root .. "/operations.log"
+	local function flat(s)
+		return ((s or ""):gsub("[\t\r\n]", " ")):gsub("%s+$", "")
+	end
+	local now = os.time()
+	local flatTitle, flatDetail = flat(title), flat(detail):sub(1, 200)
+	local rows = parseOperationLog(readFile(path))
+	rows[#rows + 1] = { time = now, op = op, title = flatTitle, outcome = outcome, detail = flatDetail }
+	if #rows <= OPERATIONS_RETENTION then
+		local f = io.open(path, "a")
+		if not f then return end
+		f:write(string.format("%d\t%s\t%s\t%s\t%s\n", now, op, flatTitle, outcome, flatDetail))
+		f:close()
+		return
+	end
+	local out = {}
+	for i = #rows - OPERATIONS_RETENTION + 1, #rows do
+		local r = rows[i]
+		out[#out + 1] = string.format("%d\t%s\t%s\t%s\t%s\n",
+			r.time, r.op, r.title, r.outcome, r.detail or "")
+	end
+	local wf = io.open(path, "w")
+	if not wf then return end
+	wf:write(table.concat(out))
+	wf:close()
 end
 
 local function backupTitle(title)
@@ -2926,6 +2947,7 @@ local function restoreTitle(title)
 end
 
 local function cmdCloudHistory(limit)
+	limit = math.max(1, math.floor(tonumber(limit) or 20))
 	local content = readFile(cloudRoot() .. "/operations.log")
 	if not content or trim(content) == "" then
 		print("no operations recorded yet")
@@ -2942,6 +2964,46 @@ local function cmdCloudHistory(limit)
 			os.date("!%Y-%m-%d %H:%M", r.time), r.op, r.title, r.outcome, r.detail or ""))
 	end
 	return 0
+end
+
+-- Batch backup: every title the save scan detects, one captured ludusavi run
+-- per title, each recorded individually. A failure does not abort the rest —
+-- the report says which titles failed, and the history log names them too.
+local function cmdCloudBackupAll()
+	local have = ludusaviBin()
+	if have == "" then
+		io.stderr:write("ember: ludusavi not found on PATH.\n")
+		io.stderr:write("  NixOS: the ember CLI package ships it after a rebuild.\n")
+		io.stderr:write("  Other distros: install ludusavi and re-run.\n")
+		return 1
+	end
+	local games, err = savesScan()
+	if not games then
+		io.stderr:write("ember: " .. (err or "save scan failed") .. "\n")
+		return 1
+	end
+	if #games == 0 then
+		print("no saves detected; nothing to back up")
+		return 0
+	end
+	local dest = cloudRoot() .. "/ludusavi"
+	mkdirp(dest)
+	print("backing up " .. #games .. " detected title(s)")
+	local okCount, failCount = 0, 0
+	for _, g in ipairs(games) do
+		local res, reason = runLudusavi("backup", { "--force", g.name }, dest)
+		if res and res.rc == 0 then
+			okCount = okCount + 1
+			recordOperation("backup", g.name, "ok", nil)
+			print("ok:      " .. g.name)
+		else
+			failCount = failCount + 1
+			recordOperation("backup", g.name, "failed", res and res.out or reason)
+			print("FAILED:  " .. g.name)
+		end
+	end
+	print(string.format("%d backed up, %d failed", okCount, failCount))
+	return failCount == 0 and 0 or 1
 end
 
 -- Commands the page is allowed to ask for. Everything is executed by the CLI
@@ -3456,6 +3518,7 @@ ember — Steam library tooling
   ember cloud push|pull --dry-run    preview a sync: what would upload, download or delete
   ember cloud history [n]           show recorded backup/restore operations, newest first
   ember cloud backup [name]          find a title's saves via ludusavi and back them up
+  ember cloud backup --all           back up every title the save scan detects
   ember cloud restore [name]         snapshot current saves first, then restore via ludusavi
   ember doctor [--json]             check the whole stack (JSON for tooling)
   ember logs save [path]            write a scrubbed log bundle for support
@@ -3618,6 +3681,9 @@ elseif command == "cloud" then
 	elseif sub == "gc" then os.exit(cmdCloudGC(arg[3] == "--apply"))
 	elseif sub == "history" then os.exit(cmdCloudHistory(tonumber(arg[3]) or 20))
 	elseif sub == "backup" then
+		if arg[3] == "--all" then
+			os.exit(cmdCloudBackupAll())
+		end
 		os.exit(cmdCloudSaveOp("backup", table.unpack(arg, 3)))
 	elseif sub == "restore" then
 		os.exit(cmdCloudSaveOp("restore", table.unpack(arg, 3)))

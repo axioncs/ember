@@ -27,6 +27,13 @@ set -eu
 printf '%s\n' "$*" >> "$EMBER_STUB_LOG"
 case "$1" in
   backup)
+    if [ "${2:-}" = "--preview" ]; then
+      printf 'Some Game [1.0 KiB] [+]:\n'
+      printf '  - [+] /fake/path/save1.dat\n'
+      printf 'Other Game [2.0 KiB] [+]:\n'
+      printf '  - [+] /fake/path/save2.dat\n'
+      exit 0
+    fi
     if [ "${EMBER_STUB_BACKUP_RC:-0}" != 0 ]; then
       printf 'stub: backup failed\n' >&2
       exit "${EMBER_STUB_BACKUP_RC}"
@@ -117,6 +124,38 @@ hist=$(lua "$cli" cloud history 5 2>&1) || hist_code=$?
 check "history exits zero" "test ${hist_code:-0} -eq 0"
 check "history lists the operations" "printf '%s' \"\$hist\" | grep -q 'Some Game'"
 check "history shows outcomes" "printf '%s' \"\$hist\" | grep -q 'ok'"
+
+# 7. Batch: --all backs up every detected title and records each; one failing
+# title does not abort the rest, and the failures are recorded too.
+rm -f "$work/calls.log" "$oplog"
+out7=$(lua "$cli" cloud backup --all 2>&1) || all_code=$?
+all_code=${all_code:-0}
+check "batch backup exits zero when all pass" "test $all_code -eq 0"
+check "batch reports both titles ok" "printf '%s' \"\$out7\" | grep -q '2 backed up, 0 failed'"
+check "batch recorded the first title" "grep -q 'backup.*Some Game.*ok' '$oplog'"
+check "batch recorded the second title" "grep -q 'backup.*Other Game.*ok' '$oplog'"
+check "batch passed --force per title" "grep -q 'force' '$work/calls.log'"
+rm -f "$oplog"
+out7b=$(EMBER_STUB_BACKUP_RC=1 lua "$cli" cloud backup --all 2>&1) || allb_code=$?
+allb_code=${allb_code:-0}
+check "batch fails loudly when backups fail" "test $allb_code -ne 0"
+check "batch reports the failure tally" "printf '%s' \"\$out7b\" | grep -q '0 backed up, 2 failed'"
+check "failed batch backups are recorded" "grep -q 'backup.*Some Game.*failed' '$oplog'"
+
+# 8. Retention: the log keeps only its newest records past the cap, and a
+# zero history limit is clamped rather than printing nothing.
+rm -f "$oplog"
+seq 1 1000 | while read -r i; do
+  printf '%d\tbackup\tAncient%04d\tok\t\n' "$((1600000000 + i))" "$i" >> "$oplog"
+done
+lua "$cli" cloud backup "Fresh Save" >/dev/null 2>&1 || true
+ancient_count=$(grep -c Ancient "$oplog" || true)
+check "retention pruned the oldest record" "! grep -q 'Ancient0001' '$oplog'"
+check "retention kept the next oldest" "grep -q 'Ancient0002' '$oplog'"
+check "retention kept the fresh record" "grep -q 'Fresh Save' '$oplog'"
+check "retention cap holds" "test $ancient_count -eq 999"
+hist0=$(lua "$cli" cloud history 0 2>&1) || hist0_code=$?
+check "history clamps a zero limit" "printf '%s' \"\$hist0\" | grep -q 'Fresh Save'"
 
 if [ "$failures" -gt 0 ]; then
   printf '%d test(s) failed\n' "$failures"
