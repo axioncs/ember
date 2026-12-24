@@ -26,6 +26,21 @@
 - Failed cloud operations render with the failure style in both the Saves
   tab and the Cloud tab.
 
+### Cloud sync
+
+- `ember cloud push --dry-run` and `ember cloud pull --dry-run` preview a
+  sync before it happens: what would upload or download (new or modified),
+  what would be deleted on the far side, and an explicit nothing-was-changed
+  confirmation. The panel's Saves tab carries a Preview button running the
+  push preview. The safety guards (foreign accounts, change-number
+  regression, divergence) apply to dry runs too, so a preview cannot be used
+  to slip past a refusal.
+- Fix: the remote change-number guard read the app's directory instead of its
+  `cn` file, so the remote change number always resolved to 0 — the push
+  side never refused a newer remote, and the pull side refused every pull
+  from a machine with any saves. Both directions are fixture-covered now,
+  proven red against the pre-fix code.
+
 ### Tests
 
 - New `tools/test_save_restore.sh`: an end-to-end fixture with a stub

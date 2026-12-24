@@ -117,8 +117,9 @@
 
       checks = forAllSystems (pkgs: {
         # CLI and panel host-command fixtures: parsers, the save-operation
-        # gate, and the pre-restore snapshot safety path, all against the
-        # real ember.lua. No Steam and no real ludusavi/rclone remote.
+        # gate, the pre-restore snapshot safety path, and the cloud sync
+        # dry-run preview (real rclone against a local-backend scratch
+        # remote). No Steam and no real cloud remote.
         cliFixtures = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cli-fixtures";
           version = "0.10.0";
@@ -129,6 +130,7 @@
             pkgs.gnugrep
             pkgs.gnused
             pkgs.findutils
+            pkgs.rclone
           ];
           buildPhase = ''
             runHook preBuild
@@ -139,6 +141,7 @@
               lua tools/test_panel.lua packages/cli/ember.lua
             rm -rf "$sb"
             TMPDIR=$(mktemp -d) sh tools/test_save_restore.sh
+            TMPDIR=$(mktemp -d) sh tools/test_cloud_dryrun.sh
             runHook postBuild
           '';
           installPhase = "mkdir -p $out && touch $out/passed";

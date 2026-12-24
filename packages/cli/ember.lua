@@ -1485,7 +1485,7 @@ local function cloudCNMapRemote(dst)
 	end
 	table.sort(keys)
 	for _, key in ipairs(keys) do
-		local raw = trim(sh("rclone cat '" .. dst .. key .. "' 2>/dev/null"))
+		local raw = trim(sh("rclone cat '" .. dst .. key .. "/cn' 2>/dev/null"))
 		local n = raw:match("^%d+$")
 		map[key] = tonumber(n or "0") or 0
 	end
@@ -1732,7 +1732,42 @@ local function cloudUnreferencedBlobs(referenced)
 	return victims
 end
 
-local function cmdCloudPush()
+-- Pure over the captured rclone dry-run log: the operations sync would have
+-- performed, split by direction. "Skipped copy" lines are uploads (new or
+-- modified); "Skipped delete" lines are removals on the far side. Directory
+-- removals are a consequence of file removals and are not listed.
+local function parseDryRun(text)
+	local uploads, deletes = {}, {}
+	for line in (text or ""):gmatch("([^\n]+)") do
+		local path = line:match("NOTICE: (.-): Skipped copy as %-%-dry%-run is set")
+		if path then
+			table.insert(uploads, path)
+		else
+			path = line:match("NOTICE: (.-): Skipped delete as %-%-dry%-run is set")
+			if path then table.insert(deletes, path) end
+		end
+	end
+	return uploads, deletes
+end
+
+local function renderDryRun(label, src, dst, uploads, deletes, uploadName, deleteName)
+	print("dry run: " .. label .. " " .. src .. " -> " .. dst)
+	if #uploads == 0 and #deletes == 0 then
+		print("the two sides already match; nothing to do")
+		print("nothing was changed")
+		return
+	end
+	local function list(name, items)
+		print(string.format("%s %d", name, #items))
+		for i = 1, math.min(#items, 20) do print("  " .. items[i]) end
+		if #items > 20 then print(string.format("  ... and %d more", #items - 20)) end
+	end
+	list(uploadName .. ":", uploads)
+	list(deleteName .. ":", deletes)
+	print("nothing was changed")
+end
+
+local function cmdCloudPush(dryRun)
 	if not cloudReady(true) then return 1 end
 	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
 
@@ -1772,6 +1807,15 @@ local function cmdCloudPush()
 		return 1
 	end
 
+	if dryRun then
+		local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' '"
+			.. src .. "' '" .. dst .. "' 2>&1"))
+		local uploads, deletes = parseDryRun(out)
+		renderDryRun("pushing", src, dst, uploads, deletes,
+			"would upload (new or modified)", "would delete from remote")
+		return 0
+	end
+
 	print("pushing " .. src .. " -> " .. dst)
 	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
@@ -1780,7 +1824,7 @@ local function cmdCloudPush()
 	return code and 0 or 1
 end
 
-local function cmdCloudPull()
+local function cmdCloudPull(dryRun)
 	if not cloudReady(false) then return 1 end
 	local src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
 	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(src), "pull"), "pull") then
@@ -1788,6 +1832,14 @@ local function cmdCloudPull()
 	end
 	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), cloudSnapshotRemote(src))) then
 		return 1
+	end
+	if dryRun then
+		local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' '"
+			.. src .. "' '" .. dst .. "' 2>&1"))
+		local uploads, deletes = parseDryRun(out)
+		renderDryRun("pulling", src, dst, uploads, deletes,
+			"would download (new or modified)", "would delete locally")
+		return 0
 	end
 	print("pulling " .. src .. " -> " .. dst)
 	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' '" .. src .. "' '" .. dst .. "' 2>&1")
@@ -2942,6 +2994,12 @@ local function handlePanelCommand(fn, raw, channel)
 		local done = rc == 0
 		if text == "" then text = done and "synced" or "pull failed" end
 		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
+	elseif fn == "cloud.pushDryRun" then
+		local rc, text = captureCall(cmdCloudPush, true)
+		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
+	elseif fn == "cloud.pullDryRun" then
+		local rc, text = captureCall(cmdCloudPull, true)
+		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
 	elseif fn == "logs.save" then
 		local rc, text = captureCall(cmdLogsSave)
 		local done = rc == 0
@@ -3273,6 +3331,7 @@ ember — Steam library tooling
   ember ui [status|attach|watch [seconds] [--quiet]]  CDP endpoint and agent
   ember cloud <setup|push|pull|status|conflicts|gc [--apply]|resolve <account>/<app>/<path> local|remote>
                                       sync saves, inspect conflicts, reclaim blobs
+  ember cloud push|pull --dry-run    preview a sync: what would upload, download or delete
   ember cloud backup [name]          find a title's saves via ludusavi and back them up
   ember cloud restore [name]         snapshot current saves first, then restore via ludusavi
   ember doctor [--json]             check the whole stack (JSON for tooling)
@@ -3295,6 +3354,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		cn_regressions = cnRegressions,
 		cloud_parse_manifest = parseCloudManifest,
 		cloud_divergences = cloudDivergences,
+		cloud_dry_run = parseDryRun,
 		parse_release_manifest = parseReleaseManifest,
 		flavor_of_cmdline = flavorOfCmdline,
 		build_from_log_text = buildFromLogText,
@@ -3418,8 +3478,8 @@ elseif command == "ui" then
 elseif command == "cloud" then
 	local sub = arg[2]
 	if sub == "setup" then os.exit(cmdCloudSetup())
-	elseif sub == "push" then os.exit(cmdCloudPush())
-	elseif sub == "pull" then os.exit(cmdCloudPull())
+	elseif sub == "push" then os.exit(cmdCloudPush(arg[3] == "--dry-run"))
+	elseif sub == "pull" then os.exit(cmdCloudPull(arg[3] == "--dry-run"))
 	elseif sub == "status" then os.exit(cmdCloudStatus())
 	elseif sub == "conflicts" then os.exit(cmdCloudConflicts())
 	elseif sub == "resolve" then os.exit(cmdCloudResolve(arg[3], arg[4]))

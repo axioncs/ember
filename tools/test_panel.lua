@@ -221,6 +221,7 @@ check("saves.backup refuses an over-long title", okTrue(backupLong), false)
 lib.panel_command("config.set", '{"key":"CloudRemote","value":""}', "stable")
 check("cloud.push reports failure", okTrue(lib.panel_command("cloud.push", "", "stable")), false)
 check("cloud.conflicts reports failure", okTrue(lib.panel_command("cloud.conflicts", "", "stable")), false)
+check("cloud.pushDryRun reports failure", okTrue(lib.panel_command("cloud.pushDryRun", "", "stable")), false)
 check("cloud.status stays a report", okTrue(lib.panel_command("cloud.status", "", "stable")), true)
 check("cloud.gc dry run is a report", okTrue(lib.panel_command("cloud.gc", "", "stable")), true)
 

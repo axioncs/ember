@@ -188,6 +188,25 @@ check("game count zero", lib.backup_game_count("  Games: 0 [+0]"), 0)
 check("game count absent", lib.backup_game_count("no summary here"), nil)
 check("game count nil input", lib.backup_game_count(nil), nil)
 
+-- cloud_dry_run: the rclone sync --dry-run log. "Skipped copy" lines are
+-- uploads, "Skipped delete" lines are removals; directory removals and the
+-- stats block are not operations of either kind.
+local dryLog = [[2026-12-25 02:54:01 NOTICE: save1: Skipped copy as --dry-run is set (size 1)
+2026-12-25 02:54:01 NOTICE: 710463858/504230/blobs/sha-x: Skipped delete as --dry-run is set (size 3)
+2026-12-25 02:54:01 NOTICE: 710463858/504230: Skipped remove directory as --dry-run is set
+2026-12-25 02:54:01 NOTICE: Transferred:   1 B / 1 B, 100%]]
+local dryUp, dryDel = lib.cloud_dry_run(dryLog)
+check("dry run upload count", #dryUp, 1)
+check("dry run upload path", dryUp[1], "save1")
+check("dry run delete count", #dryDel, 1)
+check("dry run delete path", dryDel[1], "710463858/504230/blobs/sha-x")
+local dryNoneUp, dryNoneDel = lib.cloud_dry_run("")
+check("dry run empty uploads", #dryNoneUp, 0)
+check("dry run empty deletes", #dryNoneDel, 0)
+local dryNilUp, dryNilDel = lib.cloud_dry_run(nil)
+check("dry run nil uploads", #dryNilUp, 0)
+check("dry run nil deletes", #dryNilDel, 0)
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)

@@ -54,7 +54,7 @@
 			channelNote: "The channel is set by programs.ember.channel in your NixOS config; rebuild to switch.",
 			importing: "Importing", importProgress: "Import progress",
 			appsPins: "app(s), pin(s)",
-			saves: "Saves", backup: "Backup", push: "Push", pull: "Pull",
+			saves: "Saves", backup: "Backup", push: "Push", pull: "Pull", preview: "Preview",
 			scanning: "Scanning for saves…", noSaves: "No saves detected",
 			restore: "Restore", restoreQuestion: "Restore this title?",
 			snapshotNote: "Current saves are copied to ludusavi-pre-restore first."
@@ -76,7 +76,7 @@
 			channelNote: "O canal é definido por programs.ember.channel na configuração NixOS; reconstrua para trocar.",
 			importing: "Importando", importProgress: "Progresso da importação",
 			appsPins: "app(s), pin(s)",
-			saves: "Salvas", backup: "Fazer cópia", push: "Enviar", pull: "Baixar",
+			saves: "Salvas", backup: "Fazer cópia", push: "Enviar", pull: "Baixar", preview: "Prévia",
 			scanning: "Procurando saves…", noSaves: "Nenhum save detectado",
 			restore: "Restaurar", restoreQuestion: "Restaurar este jogo?",
 			snapshotNote: "Os saves atuais serão copiados para ludusavi-pre-restore antes."
@@ -1137,6 +1137,7 @@
 		makeButton(t("refresh"), bar, function () { doScan(); });
 		makeButton(t("push"), bar, function () { runCloudOp("cloud.push"); });
 		makeButton(t("pull"), bar, function () { runCloudOp("cloud.pull"); });
+		makeButton(t("preview"), bar, function () { runCloudOp("cloud.pushDryRun"); });
 		makeButton(t("status"), bar, function () { runCloudOp("cloud.status"); });
 		main.appendChild(bar);
 		main.appendChild(list);
