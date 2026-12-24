@@ -396,6 +396,31 @@ local function patternsVerdict(log)
 	return "failed"
 end
 
+-- Ludusavi's preview output, parsed into the title list the Saves tab shows:
+-- one "<Name> [<size>] [+/-]:" header per detected game, save paths indented
+-- below, and an "Overall:" footer. Pure over the text so fixtures drive it.
+local function saveGamesFromPreview(text)
+	local games = {}
+	for name, size in (text or ""):gmatch("([^%\n]+) %[([^%]]+)%] %[[+-]%]:") do
+		games[#games + 1] = { name = trim(name), size = trim(size) }
+	end
+	return games
+end
+
+-- A preview scan writes nothing; --force-free and read-only by design. The
+-- timeout keeps a hung filesystem scan from blocking the panel host forever.
+local function savesScan()
+	local have = trim(sh("command -v ludusavi 2>/dev/null"))
+	if have == "" then return nil, "ludusavi not found on PATH" end
+	local out = sh("timeout 180 '" .. have .. "' backup --preview </dev/null 2>&1")
+	local games = saveGamesFromPreview(out)
+	if #games == 0 then
+		local head = out:match("^([^\n]*)") or ""
+		return nil, (head ~= "" and head) or "no saves detected"
+	end
+	return games, nil
+end
+
 local function cmdStatus()
 	print("steam root:     " .. steamRoot())
 
@@ -1789,7 +1814,9 @@ local function cmdCloudStatus()
 	local apps, blobs, bytes = 0, 0, 0
 	for account in sh("ls -1 '" .. store .. "' 2>/dev/null"):gmatch("([^\n]+)") do
 		local accountPath = store .. "/" .. account
-		if isDir(accountPath) then
+		-- The ludusavi backup subtree lives in the store for syncing; it is
+		-- not an account of saves and must not be counted as one.
+		if account ~= "ludusavi" and isDir(accountPath) then
 			for app in sh("ls -1 '" .. accountPath .. "' 2>/dev/null"):gmatch("([^\n]+)") do
 				local appPath = accountPath .. "/" .. app
 				if isDir(appPath) then
@@ -1830,7 +1857,10 @@ local function cmdCloudStatus()
 		for line in listing:gmatch("([^\n]+)") do
 			-- `--format sp` separates the two fields with ';'.
 			local size = line:match("^([%d]+);")
-			if size then
+			local relPath = line:match("^%d+;(.*)$") or ""
+			-- Excluding the ludusavi subtree here too keeps both sides of the
+			-- local-vs-remote comparison alike.
+			if size and relPath:sub(1, 9) ~= "ludusavi/" then
 				remoteBytes = remoteBytes + tonumber(size)
 				remoteCount = remoteCount + 1
 			end
@@ -2778,6 +2808,43 @@ local function handlePanelCommand(fn, raw, channel)
 		local done = rc == 0
 		if text == "" then text = done and "done" or "gc failed" end
 		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
+	elseif fn == "saves.scan" then
+		local games, err = savesScan()
+		if not games then
+			return string.format('{"ok":false,"text":%s}', jsonString(err or "scan failed"))
+		end
+		local parts = {}
+		for _, g in ipairs(games) do
+			parts[#parts + 1] = string.format('{"name":%s,"size":%s}',
+				jsonString(g.name), jsonString(g.size))
+		end
+		return string.format('{"ok":true,"count":%d,"games":[%s]}', #games, table.concat(parts, ","))
+	elseif fn == "saves.backup" then
+		local title = panelField(raw, "title")
+		if not title or title == "" or #title > 120 or title:find("\n") then
+			return '{"ok":false,"text":"invalid title"}'
+		end
+		local have = trim(sh("command -v ludusavi 2>/dev/null"))
+		if have == "" then
+			return '{"ok":false,"text":"ludusavi not found on PATH"}'
+		end
+		local dest = cloudRoot() .. "/ludusavi"
+		mkdirp(dest)
+		-- Captured, unlike the CLI command: the panel needs the output as a
+		-- reply, and the exit status is what decides ok/false.
+		local wrapped = sh("timeout 600 '" .. have .. "' backup --force --path '" .. dest
+			.. "' '" .. title:gsub("'", "'\\''") .. "' </dev/null 2>&1; echo EMBER-EXIT:$?")
+		local rcText = wrapped:match("EMBER%-EXIT:(%d+)%s*$") or "1"
+		local out = (wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
+		if #out > 4000 then out = out:sub(1, 4000) end
+		return string.format('{"ok":%s,"text":%s}', rcText == "0" and "true" or "false",
+			jsonString(out))
+	elseif fn == "cloud.push" then
+		return string.format('{"ok":true,"text":%s}',
+			jsonString(trim(sh("'" .. selfCli() .. "' cloud push 2>&1"))))
+	elseif fn == "cloud.pull" then
+		return string.format('{"ok":true,"text":%s}',
+			jsonString(trim(sh("'" .. selfCli() .. "' cloud pull 2>&1"))))
 	elseif fn == "logs.save" then
 		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' logs save 2>&1"))))
 	elseif fn == "themes" then
@@ -3133,6 +3200,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		build_from_log_text = buildFromLogText,
 		class_from_od = classFromOd,
 		patterns_verdict = patternsVerdict,
+		save_games_from_preview = saveGamesFromPreview,
 		panel_command = handlePanelCommand,
 		panel_queue_split = splitQueueObjects,
 		watch_expired = watchExpired,
@@ -3145,6 +3213,10 @@ end
 -- sync shells out to rclone instead of owning provider credentials. Selection
 -- and confirmation happen inside ludusavi; this only puts it on the PATH and
 -- passes the query through.
+--
+-- Backups land inside ember's cloud store (cloudRoot()/ludusavi) so an
+-- existing `cloud push` carries them; an explicit --path in the arguments
+-- wins, because a caller who names a directory means that directory.
 local function cmdCloudSaveOp(op, ...)
 	local have = trim(sh("command -v ludusavi 2>/dev/null"))
 	if have == "" then
@@ -3156,9 +3228,22 @@ local function cmdCloudSaveOp(op, ...)
 	-- Each argument is quoted on its own: titles contain spaces, and ludusavi
 	-- flags (--preview, --force) must stay flags instead of dissolving into
 	-- one quoted query string.
+	local args = { ... }
+	local hasPath = false
+	for _, a in ipairs(args) do
+		if a == "--path" then
+			hasPath = true
+			break
+		end
+	end
 	local cmd = "'" .. have .. "' " .. op
-	for i = 1, select("#", ...) do
-		cmd = cmd .. " '" .. tostring(select(i, ...)):gsub("'", "'\\''") .. "'"
+	if not hasPath then
+		local dest = cloudRoot() .. "/ludusavi"
+		mkdirp(dest)
+		cmd = cmd .. " --path '" .. dest .. "'"
+	end
+	for i = 1, #args do
+		cmd = cmd .. " '" .. tostring(args[i]):gsub("'", "'\\''") .. "'"
 	end
 	print("ember: selection and confirmation happen inside ludusavi.")
 	local ok_run = os.execute(cmd)

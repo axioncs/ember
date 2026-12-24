@@ -119,6 +119,21 @@ ember cloud pull       # download them, onto this machine or a new one
 ember cloud status     # what's local, what's remote
 ```
 
+### Game saves outside Steam's cloud
+
+Ludusavi finds the save files of hundreds of titles — Steam, Lutris, Heroic
+and non-Steam installs alike — and backs them up by real game name:
+
+```sh
+ember cloud backup "Celeste"     # back one title up (a selection menu if unquoted)
+ember cloud restore "Celeste"    # put a backup back
+```
+
+Backups land in `~/.config/ember/cloud/ludusavi`, inside the same store
+`push`/`pull` sync, so they follow you between machines too. The control
+panel has a **Saves** tab that lists detected titles with their sizes and
+backs one up with a click.
+
 `push` makes the remote match your machine, so a save you delete locally is
 deleted remotely too. `pull` does the reverse. If two machines edited the same
 save independently, whichever synced last wins.
@@ -168,6 +183,8 @@ programs.ember.cefDebug = false;    # NixOS
 | `ember cloud push` | Upload saves |
 | `ember cloud pull` | Download saves |
 | `ember cloud status` | Local vs remote saves |
+| `ember cloud backup [name]` | Back up a title's saves via ludusavi |
+| `ember cloud restore [name]` | Restore a title's saves via ludusavi |
 | `ember doctor` | Check everything; run this first when something's wrong |
 | `ember update` | Update ember |
 | `ember ui status` | Store-page badge connection |

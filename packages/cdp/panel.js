@@ -53,7 +53,9 @@
 			removeListed: "Remove listed blobs", dryRun: "Dry run — nothing removed yet.",
 			channelNote: "The channel is set by programs.ember.channel in your NixOS config; rebuild to switch.",
 			importing: "Importing", importProgress: "Import progress",
-			appsPins: "app(s), pin(s)"
+			appsPins: "app(s), pin(s)",
+			saves: "Saves", backup: "Backup", push: "Push", pull: "Pull",
+			scanning: "Scanning for saves…", noSaves: "No saves detected"
 		},
 		pt: {
 			panel: "ember", status: "Estado", config: "Configuração", cloud: "Saves na nuvem",
@@ -71,7 +73,9 @@
 			removeListed: "Remover blobs listados", dryRun: "Simulação — nada removido ainda.",
 			channelNote: "O canal é definido por programs.ember.channel na configuração NixOS; reconstrua para trocar.",
 			importing: "Importando", importProgress: "Progresso da importação",
-			appsPins: "app(s), pin(s)"
+			appsPins: "app(s), pin(s)",
+			saves: "Salvas", backup: "Fazer cópia", push: "Enviar", pull: "Baixar",
+			scanning: "Procurando saves…", noSaves: "Nenhum save detectado"
 		}
 	}[lang];
 
@@ -127,6 +131,7 @@
 		config: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" fill="currentColor"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3M3 3l2 2M11 11l2 2M13 3l-2 2M5 11l-2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
 		games: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1" y="4" width="14" height="9" rx="4" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="5.5" cy="8.5" r="1.1" fill="currentColor"/><path d="M11 7v3M9.5 8.5h3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
 		cloud: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4.5 13a3 3 0 0 1-.4-5.97A4.5 4.5 0 0 1 12.8 6 3.2 3.2 0 0 1 12 13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+		saves: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 2.5h8.5L13.5 4.5V13.5H3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><rect x="5.5" y="9" width="5" height="4.5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="5.5" y="2.5" width="4" height="3" fill="currentColor" opacity=".7"/></svg>',
 		about: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="5" r="1.1" fill="currentColor"/><path d="M8 7.5V11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
 	};
 
@@ -286,7 +291,7 @@
 		return b;
 	}
 
-	var TAB_LABELS = { status: "status", config: "config", games: "games", cloud: "cloud", about: "about" };
+	var TAB_LABELS = { status: "status", config: "config", games: "games", cloud: "cloud", saves: "saves", about: "about" };
 
 	function select(name) {
 		if (!overlay) return;
@@ -303,6 +308,7 @@
 		else if (name === "config") renderConfig(main);
 		else if (name === "games") renderGames(main);
 		else if (name === "cloud") renderCloud(main);
+		else if (name === "saves") renderSaves(main);
 		else renderAbout(main);
 	}
 
@@ -332,6 +338,7 @@
 		side.appendChild(tabButton("config", t("config")));
 		side.appendChild(tabButton("games", t("games")));
 		side.appendChild(tabButton("cloud", t("cloud")));
+		side.appendChild(tabButton("saves", t("saves")));
 		side.appendChild(tabButton("about", t("about")));
 		body.appendChild(side);
 		var main = el("div", "ember-main");
@@ -995,6 +1002,107 @@
 				sel.appendChild(o);
 			});
 		});
+	}
+
+	function renderSaves(main) {
+		main.textContent = "";
+		var savesBusy = false;
+		var buttons = [];
+		function setBusy(v) {
+			savesBusy = v;
+			for (var i = 0; i < buttons.length; i++) buttons[i].disabled = v;
+		}
+		function makeButton(label, parent, onClick) {
+			var b = el("button", "ember-btn secondary", label);
+			b.type = "button";
+			b.addEventListener("click", function () {
+				if (savesBusy) return;
+				setBusy(true);
+				onClick();
+			});
+			buttons.push(b);
+			parent.appendChild(b);
+			return b;
+		}
+		function stale() { return !overlay || currentTab !== "saves"; }
+
+		var bar = el("div", "ember-field");
+		var list = el("div");
+		var out = el("pre", "ember-pre", "");
+		out.style.display = "none";
+		function showText(text) {
+			out.style.display = "";
+			out.textContent = text || "";
+			announce(text || "");
+		}
+
+		function renderGames(games) {
+			list.textContent = "";
+			if (!games || !games.length) {
+				list.appendChild(el("div", "ember-note", t("noSaves")));
+				return;
+			}
+			games.forEach(function (g) {
+				var row = el("div");
+				row.style.cssText = "display:flex;align-items:center;gap:10px;padding:3px 0;border-bottom:1px solid #2a2d34";
+				var name = el("span", "", g.name || "?");
+				name.style.fontWeight = "600";
+				name.style.flex = "1";
+				var size = el("span", "ember-note", g.size || "");
+				row.appendChild(name);
+				row.appendChild(size);
+				makeButton(t("backup"), row, function () {
+					showText(t("loading"));
+					send("saves.backup", { title: g.name }).then(function (rb) {
+						if (stale()) return;
+						showText((rb && rb.text) || t("failed"));
+						// Stay busy through the rescan so no second backup can
+						// start while one is still landing.
+						send("saves.scan").then(function (r2) {
+							setBusy(false);
+							if (stale()) return;
+							if (r2 && r2.ok !== false) renderGames(r2.games || []);
+						});
+					});
+				});
+				list.appendChild(row);
+			});
+		}
+
+		function doScan() {
+			list.textContent = "";
+			list.appendChild(el("div", "ember-note", t("scanning")));
+			out.style.display = "none";
+			send("saves.scan").then(function (r) {
+				setBusy(false);
+				if (stale()) return;
+				if (!r || r.ok === false) {
+					list.textContent = "";
+					showText((r && r.text) || t("noData"));
+					return;
+				}
+				renderGames(r.games || []);
+			});
+		}
+
+		function runCloudOp(fnName) {
+			showText(t("loading"));
+			send(fnName).then(function (r) {
+				setBusy(false);
+				if (stale()) return;
+				showText((r && r.text) || (r && r.error) || t("noData"));
+			});
+		}
+
+		makeButton(t("refresh"), bar, function () { doScan(); });
+		makeButton(t("push"), bar, function () { runCloudOp("cloud.push"); });
+		makeButton(t("pull"), bar, function () { runCloudOp("cloud.pull"); });
+		makeButton(t("status"), bar, function () { runCloudOp("cloud.status"); });
+		main.appendChild(bar);
+		main.appendChild(list);
+		main.appendChild(out);
+		setBusy(true);
+		doScan();
 	}
 
 	function renderAbout(main) {

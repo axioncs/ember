@@ -36,6 +36,14 @@
   ludusavi for save discovery across Steam, Lutris, Heroic and non-Steam
   launchers. The CLI package ships ludusavi on NixOS; elsewhere it must be
   installed. Transport stays rclone — no provider credentials move into ember.
+  Backups land in `~/.config/ember/cloud/ludusavi`, so `cloud push`/`pull`
+  carry them like any other save data; an explicit `--path` overrides.
+- The control panel gains a **Saves** tab: detected titles with real names and
+  sizes (ludusavi's manifest database, not app ids), a Backup button per
+  title, and Push / Pull / Status beside it. Restore is not in this iteration.
+  Scans are previews (`ludusavi backup --preview`) and write nothing.
+- `cloud status` no longer counts the ludusavi backup subtree as save apps, on
+  either side of the local-vs-remote comparison.
 
 ### Security
 

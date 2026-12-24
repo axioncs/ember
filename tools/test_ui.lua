@@ -159,6 +159,29 @@ check("verdict later failure wins", lib.patterns_verdict(
 check("verdict start marker required", lib.patterns_verdict(
 	"[Warn] Failed to find all patterns! Aborting...\n[Info] Config: x"), "failed")
 
+-- saveGamesFromPreview: the "<Name> [<size>] [+/-]:" headers of ludusavi's
+-- preview output, and nothing else — not the file lines, not the footer.
+local previewText = table.concat({
+	"ARC Raiders [13.23 MiB] [+]:",
+	"  - [+] /home/u/.local/share/Steam/steamapps/compatdata/1808500/pfx/drive_c/users/steamuser/AppData/Local/PioneerGame/Saved/SaveGames/a.sav",
+	"",
+	"Celeste [22.91 KiB] [+]:",
+	"  - [+] /home/u/.local/share/Steam/steamapps/common/Celeste/Saves/0.celeste",
+	"",
+	"Overall:",
+	"  Games: 2 [+2]",
+	"  Size: 13.25 MiB",
+	"  Location: /home/u/ludusavi-backup",
+}, "\n")
+local pg = lib.save_games_from_preview(previewText)
+check("preview game count", #pg, 2)
+check("preview first name", pg[1].name, "ARC Raiders")
+check("preview first size", pg[1].size, "13.23 MiB")
+check("preview second name", pg[2].name, "Celeste")
+check("preview second size", pg[2].size, "22.91 KiB")
+check("preview empty text", #lib.save_games_from_preview(""), 0)
+check("preview nil input", #lib.save_games_from_preview(nil), 0)
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)
