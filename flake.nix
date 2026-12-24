@@ -116,6 +116,33 @@
       nixosModules.default = import ./modules/nixos.nix { inherit self; };
 
       checks = forAllSystems (pkgs: {
+        # CLI and panel host-command fixtures: parsers, the save-operation
+        # gate, and the pre-restore snapshot safety path, all against the
+        # real ember.lua. No Steam and no real ludusavi/rclone remote.
+        cliFixtures = pkgs.stdenv.mkDerivation {
+          pname = "ember-test-cli-fixtures";
+          version = "0.10.0";
+          src = ./.;
+          nativeBuildInputs = [
+            pkgs.lua
+            pkgs.coreutils
+            pkgs.gnugrep
+            pkgs.gnused
+            pkgs.findutils
+          ];
+          buildPhase = ''
+            runHook preBuild
+            EMBER_CLI_LIBRARY_ONLY=1 lua tools/test_ui.lua packages/cli/ember.lua
+            sb=$(mktemp -d)
+            env -u EMBER_CLOUD -u EMBER_CLOUD_REMOTE -u EMBER_CLOUD_FOLDER \
+              HOME="$sb" XDG_CONFIG_HOME="$sb/config" EMBER_CLI_LIBRARY_ONLY=1 \
+              lua tools/test_panel.lua packages/cli/ember.lua
+            rm -rf "$sb"
+            TMPDIR=$(mktemp -d) sh tools/test_save_restore.sh
+            runHook postBuild
+          '';
+          installPhase = "mkdir -p $out && touch $out/passed";
+        };
         cloudstorePut = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cloudstore-put";
           version = "0.10.0-beta.1";

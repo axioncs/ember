@@ -1,8 +1,36 @@
 -- Fixture test for the control panel's host commands. Runs without Steam:
---   XDG_CONFIG_HOME=<scratch> EMBER_CLI_LIBRARY_ONLY=1 lua tools/test_panel.lua packages/cli/ember.lua
+--   env -u EMBER_CLOUD -u EMBER_CLOUD_REMOTE -u EMBER_CLOUD_FOLDER \
+--     XDG_CONFIG_HOME=<scratch> EMBER_CLI_LIBRARY_ONLY=1 lua tools/test_panel.lua packages/cli/ember.lua
+--
+-- The EMBER_CLOUD* overrides must be absent: they win over the fixture's
+-- config, and the cloud checks would then probe whatever remote the host names.
 
 local cli = arg[1] or "packages/cli/ember.lua"
 local lib = assert(loadfile(cli))()
+
+-- A leaked override beats the fixture's config and the cloud checks would
+-- probe the host's real remote. Refuse loudly instead.
+if os.getenv("EMBER_CLOUD") or os.getenv("EMBER_CLOUD_REMOTE") then
+	io.stderr:write("test_panel: EMBER_CLOUD* overrides are set; re-run under env -u\n")
+	os.exit(2)
+end
+
+-- The panel manages an existing config.yaml; a scratch HOME has none, and
+-- writeConfigValue refuses to create one. Seed the minimal file so the suite
+-- is self-contained instead of depending on a machine that already ran ember.
+local xdg = os.getenv("XDG_CONFIG_HOME")
+local cfgDir = (xdg and xdg ~= "" and xdg or ((os.getenv("HOME") or ".") .. "/.config")) .. "/ember"
+do
+	local probe = io.open(cfgDir .. "/config.yaml", "r")
+	if not probe then
+		os.execute("mkdir -p '" .. cfgDir .. "'")
+		local f = io.open(cfgDir .. "/config.yaml", "w")
+		if f then
+			f:write("Cloud: no\nCloudRemote: \nCloudFolder: ember-cloud\nLogLevel: 3\n")
+			f:close()
+		end
+	end
+end
 
 local failures = 0
 local function check(name, got, want)
@@ -166,6 +194,35 @@ check("doctor group inside check object", grouped:find('"group":"Client"}', 1, t
 local split = lib.panel_queue_split('{"a":"x}y"},{"b":2}')
 check("queue split count", #split, 2)
 check("queue split keeps brace in string", split[1]:find("x}y", 1, true) ~= nil, true)
+
+-- Save-operation gate: the restore decision, pure. A snapshot that failed
+-- while saves existed must refuse; zero detected saves has nothing to
+-- protect and may proceed.
+check("gate: clean snapshot allows", lib.snapshot_gate(0, 3), true)
+check("gate: failed snapshot with saves refuses", lib.snapshot_gate(1, 3), false)
+check("gate: failed snapshot with no saves allows", lib.snapshot_gate(1, 0), true)
+check("gate: failed snapshot, unknown count refuses", lib.snapshot_gate(1, nil), false)
+
+-- Save ops validate before touching ludusavi, so these are safe on a host
+-- that happens to have it installed. panelField decodes no JSON escapes, so
+-- no valid-looking title here may reach a process.
+local restoreEmpty = lib.panel_command("saves.restore", '{"title":""}', "stable")
+check("saves.restore refuses an empty title", okTrue(restoreEmpty), false)
+check("saves.restore names the stage", restoreEmpty:find('"stage":"validating"', 1, true) ~= nil, true)
+local restoreNoStore = lib.panel_command("saves.restore", '{"title":"Some Game"}', "stable")
+check("saves.restore without a store refuses", restoreNoStore:find("no backups in the cloud store", 1, true) ~= nil, true)
+check("saves.restore no-store failure is validating", restoreNoStore:find('"stage":"validating"', 1, true) ~= nil, true)
+local backupLong = lib.panel_command("saves.backup", '{"title":"' .. string.rep("x", 121) .. '"}', "stable")
+check("saves.backup refuses an over-long title", okTrue(backupLong), false)
+
+-- Cloud ops report the CLI's exit status. The fixture has no save store and
+-- an emptied remote, so push and conflicts must fail instead of the old
+-- always-ok:true — whichever way the host's EMBER_CLOUD override resolves.
+lib.panel_command("config.set", '{"key":"CloudRemote","value":""}', "stable")
+check("cloud.push reports failure", okTrue(lib.panel_command("cloud.push", "", "stable")), false)
+check("cloud.conflicts reports failure", okTrue(lib.panel_command("cloud.conflicts", "", "stable")), false)
+check("cloud.status stays a report", okTrue(lib.panel_command("cloud.status", "", "stable")), true)
+check("cloud.gc dry run is a report", okTrue(lib.panel_command("cloud.gc", "", "stable")), true)
 
 check("cloud gcApply wired", okTrue(lib.panel_command("cloud.gcApply", "", "stable")), true)
 

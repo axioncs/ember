@@ -2678,6 +2678,101 @@ local panelConfigKinds = {
 }
 
 local importSeq = 0
+
+-- Save operations shared by the CLI commands and the panel's host commands.
+-- One ludusavi invocation shape, one snapshot decision, one restore sequence,
+-- so the two surfaces cannot drift: the snapshot protection introduced for
+-- the panel used to exist only there, while `ember cloud restore` restored
+-- unprotected.
+local SAVE_OP_TIMEOUT = 600
+
+local function quoteArg(value)
+	return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+end
+
+local function ludusaviBin()
+	return trim(sh("command -v ludusavi 2>/dev/null"))
+end
+
+-- Captured ludusavi run: exit status plus output, timeout-bound. Returns
+-- {rc=, out=} or nil plus a reason.
+local function runLudusavi(op, args, dest)
+	local have = ludusaviBin()
+	if have == "" then return nil, "ludusavi not found on PATH" end
+	if dest then mkdirp(dest) end
+	local cmd = "timeout " .. SAVE_OP_TIMEOUT .. " " .. quoteArg(have) .. " " .. op
+	if dest then cmd = cmd .. " --path " .. quoteArg(dest) end
+	for _, a in ipairs(args or {}) do cmd = cmd .. " " .. quoteArg(a) end
+	local wrapped = sh(cmd .. " </dev/null 2>&1; echo EMBER-EXIT:$?")
+	local rcText = wrapped:match("EMBER%-EXIT:(%d+)%s*$") or "1"
+	local out = (wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
+	if #out > 4000 then out = out:sub(1, 4000) end
+	return { rc = tonumber(rcText), out = out }
+end
+
+-- The one decision the restore path must not get wrong, extracted so the
+-- fixture tests drive it without a ludusavi process: a snapshot that failed
+-- while saves existed must abort the restore; zero detected saves has
+-- nothing to protect either way.
+local function snapshotGate(snapRc, snapCount)
+	if snapRc == 0 then return true end
+	return snapCount == 0
+end
+
+-- The snapshot goes to a SIBLING directory, not the backup store: ludusavi
+-- folds repeated backups of a title into one "." entry, so snapshotting into
+-- the store would destroy the very backup the restore is about to apply.
+local function snapshotBeforeRestore(title)
+	local safety = cloudRoot() .. "/ludusavi-pre-restore"
+	local res, reason = runLudusavi("backup", { "--force", title }, safety)
+	if not res then return { error = reason } end
+	return {
+		allowed = snapshotGate(res.rc, backupGameCount(res.out)),
+		rc = res.rc,
+		count = backupGameCount(res.out),
+		out = res.out,
+		path = safety,
+	}
+end
+
+local function backupTitle(title)
+	if type(title) ~= "string" or title == "" or #title > 120 or title:find("\n") then
+		return { ok = false, stage = "validating", text = "invalid title" }
+	end
+	local res, reason = runLudusavi("backup", { "--force", title }, cloudRoot() .. "/ludusavi")
+	if not res then return { ok = false, stage = "validating", text = reason } end
+	return { ok = res.rc == 0, stage = res.rc == 0 and "completed" or "backup", text = res.out }
+end
+
+local function restoreTitle(title)
+	if type(title) ~= "string" or title == "" or #title > 120 or title:find("\n") then
+		return { ok = false, stage = "validating", text = "invalid title" }
+	end
+	local dest = cloudRoot() .. "/ludusavi"
+	if not isDir(dest) then
+		return { ok = false, stage = "validating", text = "no backups in the cloud store yet" }
+	end
+	local snap = snapshotBeforeRestore(title)
+	if snap.error then
+		return { ok = false, stage = "snapshot", text = snap.error }
+	end
+	if not snap.allowed then
+		local out = snap.out
+		if #out > 1500 then out = out:sub(1, 1500) end
+		return { ok = false, stage = "snapshot",
+			text = "pre-restore snapshot failed, nothing restored:\n" .. out }
+	end
+	local res, reason = runLudusavi("restore", { "--force", title }, dest)
+	if not res then return { ok = false, stage = "restore", text = reason } end
+	local out = res.out
+	if snap.count and snap.count > 0 then
+		out = out .. "\n\npre-restore snapshot: " .. snap.path .. "/" .. title
+	else
+		out = out .. "\n\n(no current saves were snapshotted)"
+	end
+	return { ok = res.rc == 0, stage = res.rc == 0 and "completed" or "restore", text = out }
+end
+
 -- Commands the page is allowed to ask for. Everything is executed by the CLI
 -- on the host; the page never gets a shell, a path or a token.
 local function handlePanelCommand(fn, raw, channel)
@@ -2805,11 +2900,14 @@ local function handlePanelCommand(fn, raw, channel)
 		local done, err = writeConfigValue(key, value)
 		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(err or "saved"))
 	elseif fn == "cloud.status" then
-		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' cloud status 2>&1"))))
+		local _, text = captureCall(cmdCloudStatus)
+		return string.format('{"ok":true,"text":%s}', jsonString(text))
 	elseif fn == "cloud.conflicts" then
-		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' cloud conflicts 2>&1"))))
+		local rc, text = captureCall(cmdCloudConflicts)
+		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
 	elseif fn == "cloud.gc" then
-		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' cloud gc 2>&1"))))
+		local rc, text = captureCall(cmdCloudGC, false)
+		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
 	elseif fn == "cloud.gcApply" then
 		local rc, text = captureCall(cmdCloudGC, true)
 		local done = rc == 0
@@ -2827,77 +2925,28 @@ local function handlePanelCommand(fn, raw, channel)
 		end
 		return string.format('{"ok":true,"count":%d,"games":[%s]}', #games, table.concat(parts, ","))
 	elseif fn == "saves.backup" then
-		local title = panelField(raw, "title")
-		if not title or title == "" or #title > 120 or title:find("\n") then
-			return '{"ok":false,"text":"invalid title"}'
-		end
-		local have = trim(sh("command -v ludusavi 2>/dev/null"))
-		if have == "" then
-			return '{"ok":false,"text":"ludusavi not found on PATH"}'
-		end
-		local dest = cloudRoot() .. "/ludusavi"
-		mkdirp(dest)
-		-- Captured, unlike the CLI command: the panel needs the output as a
-		-- reply, and the exit status is what decides ok/false.
-		local wrapped = sh("timeout 600 '" .. have .. "' backup --force --path '" .. dest
-			.. "' '" .. title:gsub("'", "'\\''") .. "' </dev/null 2>&1; echo EMBER-EXIT:$?")
-		local rcText = wrapped:match("EMBER%-EXIT:(%d+)%s*$") or "1"
-		local out = (wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
-		if #out > 4000 then out = out:sub(1, 4000) end
-		return string.format('{"ok":%s,"text":%s}', rcText == "0" and "true" or "false",
-			jsonString(out))
+		local r = backupTitle(panelField(raw, "title"))
+		return string.format('{"ok":%s,"stage":%s,"text":%s}', r.ok and "true" or "false",
+			jsonString(r.stage), jsonString(r.text))
 	elseif fn == "saves.restore" then
-		local title = panelField(raw, "title")
-		if not title or title == "" or #title > 120 or title:find("\n") then
-			return '{"ok":false,"text":"invalid title"}'
-		end
-		local have = trim(sh("command -v ludusavi 2>/dev/null"))
-		if have == "" then
-			return '{"ok":false,"text":"ludusavi not found on PATH"}'
-		end
-		local dest = cloudRoot() .. "/ludusavi"
-		if not isDir(dest) then
-			return '{"ok":false,"text":"no backups in the cloud store yet"}'
-		end
-		local quoted = "'" .. title:gsub("'", "'\\''") .. "'"
-		-- The snapshot goes to a SIBLING directory, not the backup store:
-		-- ludusavi folds repeated backups of a title into one "." entry, so
-		-- snapshotting into the store would destroy the very backup the
-		-- restore is about to apply.
-		local safety = cloudRoot() .. "/ludusavi-pre-restore"
-		local snap = sh("timeout 600 '" .. have .. "' backup --force --path '" .. safety
-			.. "' " .. quoted .. " </dev/null 2>&1; echo EMBER-EXIT:$?")
-		local snapRc = snap:match("EMBER%-EXIT:(%d+)%s*$") or "1"
-		local snapOut = (snap:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
-		local count = backupGameCount(snapOut)
-		-- Strict on ambiguity: a snapshot that failed for a real reason must
-		-- not be followed by an unprotected overwrite. Zero detected saves is
-		-- the one failure that may proceed — there is nothing to protect.
-		if snapRc ~= "0" and count ~= 0 then
-			if #snapOut > 1500 then snapOut = snapOut:sub(1, 1500) end
-			return string.format('{"ok":false,"text":%s}',
-				jsonString("pre-restore snapshot failed, nothing restored:\n" .. snapOut))
-		end
-		local wrapped = sh("timeout 600 '" .. have .. "' restore --force --path '" .. dest
-			.. "' " .. quoted .. " </dev/null 2>&1; echo EMBER-EXIT:$?")
-		local rcText = wrapped:match("EMBER%-EXIT:(%d+)%s*$") or "1"
-		local out = (wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
-		if #out > 4000 then out = out:sub(1, 4000) end
-		if count and count > 0 then
-			out = out .. "\n\npre-restore snapshot: " .. safety .. "/" .. title
-		else
-			out = out .. "\n\n(no current saves were snapshotted)"
-		end
-		return string.format('{"ok":%s,"text":%s}', rcText == "0" and "true" or "false",
-			jsonString(out))
+		local r = restoreTitle(panelField(raw, "title"))
+		return string.format('{"ok":%s,"stage":%s,"text":%s}', r.ok and "true" or "false",
+			jsonString(r.stage), jsonString(r.text))
 	elseif fn == "cloud.push" then
-		return string.format('{"ok":true,"text":%s}',
-			jsonString(trim(sh("'" .. selfCli() .. "' cloud push 2>&1"))))
+		local rc, text = captureCall(cmdCloudPush)
+		local done = rc == 0
+		if text == "" then text = done and "synced" or "push failed" end
+		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
 	elseif fn == "cloud.pull" then
-		return string.format('{"ok":true,"text":%s}',
-			jsonString(trim(sh("'" .. selfCli() .. "' cloud pull 2>&1"))))
+		local rc, text = captureCall(cmdCloudPull)
+		local done = rc == 0
+		if text == "" then text = done and "synced" or "pull failed" end
+		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
 	elseif fn == "logs.save" then
-		return string.format('{"ok":true,"text":%s}', jsonString(trim(sh("'" .. selfCli() .. "' logs save 2>&1"))))
+		local rc, text = captureCall(cmdLogsSave)
+		local done = rc == 0
+		if text == "" then text = done and "saved" or "log export failed" end
+		return string.format('{"ok":%s,"text":%s}', done and "true" or "false", jsonString(text))
 	elseif fn == "themes" then
 		local seen, names = {}, {}
 		for _, dir in ipairs(themeDirs()) do
@@ -3225,7 +3274,7 @@ ember — Steam library tooling
   ember cloud <setup|push|pull|status|conflicts|gc [--apply]|resolve <account>/<app>/<path> local|remote>
                                       sync saves, inspect conflicts, reclaim blobs
   ember cloud backup [name]          find a title's saves via ludusavi and back them up
-  ember cloud restore [name]         restore backed-up saves via ludusavi
+  ember cloud restore [name]         snapshot current saves first, then restore via ludusavi
   ember doctor [--json]             check the whole stack (JSON for tooling)
   ember logs save [path]            write a scrubbed log bundle for support
   ember update [--check] [--channel stable|beta]  update to the latest release
@@ -3253,6 +3302,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		patterns_verdict = patternsVerdict,
 		save_games_from_preview = saveGamesFromPreview,
 		backup_game_count = backupGameCount,
+		snapshot_gate = snapshotGate,
 		panel_command = handlePanelCommand,
 		panel_queue_split = splitQueueObjects,
 		watch_expired = watchExpired,
@@ -3270,12 +3320,46 @@ end
 -- existing `cloud push` carries them; an explicit --path in the arguments
 -- wins, because a caller who names a directory means that directory.
 local function cmdCloudSaveOp(op, ...)
-	local have = trim(sh("command -v ludusavi 2>/dev/null"))
+	local have = ludusaviBin()
 	if have == "" then
 		io.stderr:write("ember: ludusavi not found on PATH.\n")
 		io.stderr:write("  NixOS: the ember CLI package ships it after a rebuild.\n")
 		io.stderr:write("  Other distros: install ludusavi and re-run.\n")
 		return 1
+	end
+	-- Restoring by title snapshots the current saves first, the same
+	-- protection the panel applies: ludusavi folds repeated backups of a
+	-- title into one entry, so a failed restore would otherwise leave no
+	-- copy of what it overwrote. An interactive restore names no title, so
+	-- there is nothing to snapshot; say so instead of implying coverage.
+	if op == "restore" then
+		local title
+		for _, a in ipairs({ ... }) do
+			if not tostring(a):match("^%-%-") then
+				title = tostring(a)
+				break
+			end
+		end
+		if title then
+			local snap = snapshotBeforeRestore(title)
+			if snap.error then
+				io.stderr:write("ember: " .. snap.error .. "\n")
+				return 1
+			end
+			if not snap.allowed then
+				io.stderr:write("ember: pre-restore snapshot failed, nothing restored:\n")
+				if snap.out and snap.out ~= "" then io.stderr:write(snap.out .. "\n") end
+				return 1
+			end
+			if snap.count and snap.count > 0 then
+				print("pre-restore snapshot: " .. snap.path .. "/" .. title)
+			else
+				print("(no current saves were snapshotted)")
+			end
+		else
+			io.stderr:write("ember: interactive restore takes no pre-restore snapshot; ")
+			io.stderr:write("name a title (ember cloud restore \"<Title>\") to snapshot it first.\n")
+		end
 	end
 	-- Each argument is quoted on its own: titles contain spaces, and ludusavi
 	-- flags (--preview, --force) must stay flags instead of dissolving into

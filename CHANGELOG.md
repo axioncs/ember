@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased (v0.10.0)
+
+### Save management
+
+- The CLI and the panel now share one save-operation layer: a single ludusavi
+  invocation shape, one snapshot decision, one restore sequence. The
+  pre-restore snapshot protection introduced for the panel in v0.10.0-beta.1
+  previously existed only there — `ember cloud restore <Title>` restored
+  without snapshotting the current saves. Both surfaces now snapshot into
+  `<store>/ludusavi-pre-restore/<Title>` first, and a snapshot that fails
+  while saves exist aborts the restore on both.
+- An interactive `ember cloud restore` (no title named) takes no snapshot —
+  there is no title to snapshot — and now says so instead of implying
+  coverage.
+- Save operations report the stage at which they failed: `validating`,
+  `snapshot`, `backup`, `restore` or `completed`.
+
+### Panel and CLI consistency
+
+- Cloud operations driven from the panel (`cloud push`, `cloud pull`,
+  `cloud conflicts`, `cloud gc`, `logs save`) now report the CLI's actual
+  exit status. They previously wrapped the CLI output and always answered
+  success, so a failed sync or a refused push rendered as if it had worked.
+- Failed cloud operations render with the failure style in both the Saves
+  tab and the Cloud tab.
+
+### Tests
+
+- New `tools/test_save_restore.sh`: an end-to-end fixture with a stub
+  ludusavi covering the snapshot gate — a failed snapshot aborts the restore,
+  a clean snapshot proceeds and lands in the sibling tree, zero detected
+  saves proceeds. Proven red against the pre-fix tree.
+- `tools/test_panel.lua` is now self-contained: it seeds the minimal
+  config.yaml the panel manages (a scratch HOME has none), and refuses to
+  run under `EMBER_CLOUD*` overrides, which would beat the fixture's config
+  and point the cloud checks at the host's real remote.
+- `nix flake check` now runs the CLI fixtures (`cliFixtures`): the UI
+  parsers, the panel host commands, and the save-restore safety path, all
+  against the real `ember.lua` in the sandbox.
+
 ## v0.10.0-beta.1
 
 ### Saves tab

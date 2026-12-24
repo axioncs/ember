@@ -194,6 +194,7 @@
 			"max-height:380px;overflow:auto;font-family:monospace;font-size:12px;margin:8px 0}",
 			".ember-note{color:#8f98a0;font-size:12px;margin:8px 0}",
 			".ember-result.ok{color:#8bc34a}.ember-result.fail{color:#e04b4b}",
+			".ember-pre.fail{border-color:#8a3a3a;color:#f0b0b0}",
 			".ember-progress{height:10px;background:#171a21;border:1px solid #3d4450;border-radius:5px;overflow:hidden;margin:8px 0 4px}",
 			".ember-bar{height:100%;width:0%;background:#66c0f4;transition:width .15s ease}",
 			".ember-confirm{display:flex;align-items:center;gap:8px;background:#2a2118;border:1px solid #6d5426;",
@@ -896,6 +897,7 @@
 				} else {
 					pane.textContent = (r && r.error) || t("noData");
 				}
+				pane.className = "ember-pre" + (r && r.ok === false ? " fail" : "");
 				if (r && r.ok === false) announce(r.text || t("failed"));
 			});
 		}
@@ -1036,9 +1038,10 @@
 		out.style.display = "none";
 		var lastGames = [];
 		var pendingRestore = null;
-		function showText(text) {
+		function showText(text, failed) {
 			out.style.display = "";
 			out.textContent = text || "";
+			out.className = "ember-pre" + (failed ? " fail" : "");
 			announce(text || "");
 		}
 		function refreshRows() { renderGames(lastGames); }
@@ -1047,7 +1050,7 @@
 			showText(t("loading"));
 			send("saves.backup", { title: name }).then(function (rb) {
 				if (stale()) { setBusy(false); return; }
-				showText((rb && rb.text) || t("failed"));
+				showText((rb && rb.text) || t("failed"), !(rb && rb.ok));
 				// Stay busy through the rescan so no second operation can
 				// start while one is still landing.
 				send("saves.scan").then(function (r2) {
@@ -1064,7 +1067,7 @@
 			send("saves.restore", { title: name }).then(function (r) {
 				setBusy(false);
 				if (stale()) return;
-				showText((r && r.text) || t("failed"));
+				showText((r && r.text) || t("failed"), !(r && r.ok));
 			});
 		}
 
@@ -1115,7 +1118,7 @@
 				if (stale()) return;
 				if (!r || r.ok === false) {
 					list.textContent = "";
-					showText((r && r.text) || t("noData"));
+					showText((r && r.text) || t("noData"), true);
 					return;
 				}
 				renderGames(r.games || []);
@@ -1127,7 +1130,7 @@
 			send(fnName).then(function (r) {
 				setBusy(false);
 				if (stale()) return;
-				showText((r && r.text) || (r && r.error) || t("noData"));
+				showText((r && r.text) || (r && r.error) || t("noData"), !!(r && r.ok === false));
 			});
 		}
 
