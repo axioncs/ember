@@ -142,6 +142,7 @@
             rm -rf "$sb"
             TMPDIR=$(mktemp -d) sh tools/test_save_restore.sh
             TMPDIR=$(mktemp -d) sh tools/test_cloud_dryrun.sh
+            TMPDIR=$(mktemp -d) sh tools/test_sync_lock.sh
             runHook postBuild
           '';
           installPhase = "mkdir -p $out && touch $out/passed";

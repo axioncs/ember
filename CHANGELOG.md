@@ -35,6 +35,11 @@
   push preview. The safety guards (foreign accounts, change-number
   regression, divergence) apply to dry runs too, so a preview cannot be used
   to slip past a refusal.
+- One sync at a time: push and pull take a lock outside the synced tree. A
+  second sync while one runs is refused by name; a lock whose writer is gone
+  (an interrupted sync) is stale and taken over on the next run. The lock is
+  released when the sync finishes, so sequential and panel-triggered syncs are
+  unaffected.
 - Fix: the remote change-number guard read the app's directory instead of its
   `cn` file, so the remote change number always resolved to 0 — the push
   side never refused a newer remote, and the pull side refused every pull

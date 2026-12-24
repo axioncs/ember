@@ -1767,6 +1767,39 @@ local function renderDryRun(label, src, dst, uploads, deletes, uploadName, delet
 	print("nothing was changed")
 end
 
+-- One sync at a time: the panel and the CLI can trigger the same rclone run
+-- against the same remote, and two concurrent syncs interleave deletes and
+-- uploads. The lock lives outside the synced tree so sync never carries it;
+-- a lock whose writer is gone is stale and is taken over.
+local function syncLockPath()
+	return configDir() .. "/.sync-lock"
+end
+
+local function ownPid()
+	local stat = readFile("/proc/self/stat")
+	if not stat then return nil end
+	return tonumber(stat:match("^(%d+) %("))
+end
+
+local function acquireSyncLock()
+	local path = syncLockPath()
+	local pid = ownPid()
+	if not pid then return false, "cannot determine this process's pid" end
+	local holder = tonumber((readFile(path) or ""):match("^(%d+)"))
+	if holder and holder ~= pid and ok("kill -0 " .. holder .. " 2>/dev/null") then
+		return false, "another sync is running (pid " .. holder .. ", lock " .. path .. ")"
+	end
+	local f = io.open(path, "w")
+	if not f then return false, "cannot write " .. path end
+	f:write(tostring(pid) .. "\n")
+	f:close()
+	return true
+end
+
+local function releaseSyncLock()
+	os.remove(syncLockPath())
+end
+
 local function cmdCloudPush(dryRun)
 	if not cloudReady(true) then return 1 end
 	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
@@ -1816,10 +1849,16 @@ local function cmdCloudPush(dryRun)
 		return 0
 	end
 
+	local locked, lockErr = acquireSyncLock()
+	if not locked then
+		io.stderr:write("ember: " .. lockErr .. "\n")
+		return 1
+	end
 	print("pushing " .. src .. " -> " .. dst)
 	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
 	local code = pipe:close()
+	releaseSyncLock()
 	print(trim(out or ""))
 	return code and 0 or 1
 end
@@ -1841,10 +1880,16 @@ local function cmdCloudPull(dryRun)
 			"would download (new or modified)", "would delete locally")
 		return 0
 	end
+	local locked, lockErr = acquireSyncLock()
+	if not locked then
+		io.stderr:write("ember: " .. lockErr .. "\n")
+		return 1
+	end
 	print("pulling " .. src .. " -> " .. dst)
 	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
 	local code = pipe:close()
+	releaseSyncLock()
 	print(trim(out or ""))
 	return code and 0 or 1
 end
