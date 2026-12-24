@@ -1174,8 +1174,8 @@ local function cmdUninstall(purge)
 		print("ember is managed by the NixOS module here; it cannot uninstall itself.")
 		print("")
 		print("  remove imported apps:  ember remove all")
-		print("  disable the module:    edit ~/nixos, set programs.ember.enable = false")
-		print("  then:                  nh os switch ~/nixos")
+		print("  disable the module:    programs.ember.enable = false wherever your")
+		print("                         system defines it, then rebuild")
 		print("")
 		print("  ember remove all is still safe to run first: it clears the apps")
 		print("  the module's rebuild will not touch.")
@@ -1293,7 +1293,8 @@ local function cmdUpdate(checkOnly, channel)
 	-- overwritten on the next rebuild anyway.
 	if isFile("/etc/NIXOS") then
 		print("ember is managed by the NixOS module here.")
-		print("  cd ~/nixos && nix flake update ember && nh os switch ~/nixos")
+		print("  Bump the ember input in whatever defines programs.ember")
+		print("  (a flake input or your configuration), then rebuild as usual.")
 		return 1
 	end
 

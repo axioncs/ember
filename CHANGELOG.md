@@ -27,6 +27,8 @@
   prints a note when the installed client build differs from it. This release
   seeds it with the build the current catalog resolves against on a real
   client.
+- The NixOS pointers in `update` and `uninstall` no longer assume a `~/nixos`
+  checkout: they say what to change, not where it lives.
 
 ### Cloud saves
 
