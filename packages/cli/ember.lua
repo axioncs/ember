@@ -3153,14 +3153,12 @@ local function cmdCloudSaveOp(op, ...)
 		io.stderr:write("  Other distros: install ludusavi and re-run.\n")
 		return 1
 	end
-	local query = ""
-	for i = 1, select("#", ...) do
-		local part = select(i, ...)
-		query = query == "" and part or (query .. " " .. part)
-	end
+	-- Each argument is quoted on its own: titles contain spaces, and ludusavi
+	-- flags (--preview, --force) must stay flags instead of dissolving into
+	-- one quoted query string.
 	local cmd = "'" .. have .. "' " .. op
-	if query ~= "" then
-		cmd = cmd .. " '" .. query:gsub("'", "'\\''") .. "'"
+	for i = 1, select("#", ...) do
+		cmd = cmd .. " '" .. tostring(select(i, ...)):gsub("'", "'\\''") .. "'"
 	end
 	print("ember: selection and confirmation happen inside ludusavi.")
 	local ok_run = os.execute(cmd)
