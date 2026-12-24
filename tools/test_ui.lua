@@ -207,6 +207,22 @@ local dryNilUp, dryNilDel = lib.cloud_dry_run(nil)
 check("dry run nil uploads", #dryNilUp, 0)
 check("dry run nil deletes", #dryNilDel, 0)
 
+-- parse_operation_log: TAB-separated records; malformed lines are skipped.
+local oplog = "1700000000\tbackup\tCeleste\tok\t\n"
+	.. "1700000001\trestore\tSome Game\tfailed\tpre-restore snapshot failed\n"
+	.. "broken line\n"
+local rows = lib.parse_operation_log(oplog)
+check("oplog row count", #rows, 2)
+check("oplog first op", rows[1].op, "backup")
+check("oplog first title", rows[1].title, "Celeste")
+check("oplog first outcome", rows[1].outcome, "ok")
+check("oplog empty detail is nil", rows[1].detail, nil)
+check("oplog second op", rows[2].op, "restore")
+check("oplog second detail", rows[2].detail, "pre-restore snapshot failed")
+check("oplog skips malformed", #lib.parse_operation_log("no tabs here"), 0)
+check("oplog empty input", #lib.parse_operation_log(""), 0)
+check("oplog nil input", #lib.parse_operation_log(nil), 0)
+
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))
 	os.exit(1)

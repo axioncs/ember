@@ -16,6 +16,14 @@
   coverage.
 - Save operations report the stage at which they failed: `validating`,
   `snapshot`, `backup`, `restore` or `completed`.
+- **Operation history.** Every named backup and restore — CLI and panel
+  paths alike — appends to `<store>/operations.log`: UTC timestamp,
+  operation, title, outcome, and a detail (a restore's names its snapshot
+  path, so undo is one `--path` away). `ember cloud history [n]` prints the
+  newest operations first; the panel's Saves tab carries a History button.
+  The log is excluded from sync: mirroring one append-only file between
+  machines would last-write-wins each other's history, and a machine's own
+  operations are local truth.
 
 ### Panel and CLI consistency
 

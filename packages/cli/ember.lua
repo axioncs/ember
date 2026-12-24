@@ -1841,7 +1841,7 @@ local function cmdCloudPush(dryRun)
 	end
 
 	if dryRun then
-		local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' '"
+		local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' --exclude /operations.log '"
 			.. src .. "' '" .. dst .. "' 2>&1"))
 		local uploads, deletes = parseDryRun(out)
 		renderDryRun("pushing", src, dst, uploads, deletes,
@@ -1855,7 +1855,7 @@ local function cmdCloudPush(dryRun)
 		return 1
 	end
 	print("pushing " .. src .. " -> " .. dst)
-	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' '" .. src .. "' '" .. dst .. "' 2>&1")
+	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
 	local code = pipe:close()
 	releaseSyncLock()
@@ -1873,7 +1873,7 @@ local function cmdCloudPull(dryRun)
 		return 1
 	end
 	if dryRun then
-		local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' '"
+		local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' --exclude /operations.log '"
 			.. src .. "' '" .. dst .. "' 2>&1"))
 		local uploads, deletes = parseDryRun(out)
 		renderDryRun("pulling", src, dst, uploads, deletes,
@@ -1886,7 +1886,7 @@ local function cmdCloudPull(dryRun)
 		return 1
 	end
 	print("pulling " .. src .. " -> " .. dst)
-	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' '" .. src .. "' '" .. dst .. "' 2>&1")
+	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
 	local code = pipe:close()
 	releaseSyncLock()
@@ -2832,13 +2832,58 @@ local function snapshotBeforeRestore(title)
 	}
 end
 
+-- Operation history: one TAB-separated record per line, appended to
+-- operations.log at the store root. Backups, restores and their snapshots are
+-- the operations worth auditing; a restore's record names its snapshot, so
+-- undo is one --path away. The log is excluded from sync: two machines
+-- mirroring one append-only file would last-write-wins each other's history,
+-- and a machine's own operations are local truth.
+local function recordOperation(op, title, outcome, detail)
+	local root = cloudRoot()
+	if not isDir(root) then return end
+	local function flat(s)
+		return ((s or ""):gsub("[\t\r\n]", " ")):gsub("%s+$", "")
+	end
+	local line = string.format("%d\t%s\t%s\t%s\t%s\n",
+		os.time(), op, flat(title), outcome, flat(detail):sub(1, 200))
+	local f = io.open(root .. "/operations.log", "a")
+	if not f then return end
+	f:write(line)
+	f:close()
+end
+
+-- Pure over the operations log: <epoch> TAB <op> TAB <title> TAB <outcome>
+-- TAB <detail>. Malformed lines are skipped, not guessed at.
+local function parseOperationLog(text)
+	local rows = {}
+	for line in (text or ""):gmatch("([^\n]+)") do
+		local time, op, title, outcome, detail =
+			line:match("^(%d+)\t(%a+)\t([^\t]*)\t(%a+)\t([^\n]*)$")
+		if time then
+			rows[#rows + 1] = {
+				time = tonumber(time),
+				op = op,
+				title = title,
+				outcome = outcome,
+				detail = detail ~= "" and detail or nil,
+			}
+		end
+	end
+	return rows
+end
+
 local function backupTitle(title)
 	if type(title) ~= "string" or title == "" or #title > 120 or title:find("\n") then
 		return { ok = false, stage = "validating", text = "invalid title" }
 	end
 	local res, reason = runLudusavi("backup", { "--force", title }, cloudRoot() .. "/ludusavi")
-	if not res then return { ok = false, stage = "validating", text = reason } end
-	return { ok = res.rc == 0, stage = res.rc == 0 and "completed" or "backup", text = res.out }
+	if not res then
+		recordOperation("backup", title, "failed", reason)
+		return { ok = false, stage = "validating", text = reason }
+	end
+	local done = res.rc == 0
+	recordOperation("backup", title, done and "ok" or "failed", done and nil or res.out)
+	return { ok = done, stage = done and "completed" or "backup", text = res.out }
 end
 
 local function restoreTitle(title)
@@ -2851,23 +2896,52 @@ local function restoreTitle(title)
 	end
 	local snap = snapshotBeforeRestore(title)
 	if snap.error then
+		recordOperation("restore", title, "failed", snap.error)
 		return { ok = false, stage = "snapshot", text = snap.error }
 	end
 	if not snap.allowed then
 		local out = snap.out
 		if #out > 1500 then out = out:sub(1, 1500) end
+		recordOperation("restore", title, "failed", "pre-restore snapshot failed")
 		return { ok = false, stage = "snapshot",
 			text = "pre-restore snapshot failed, nothing restored:\n" .. out }
 	end
 	local res, reason = runLudusavi("restore", { "--force", title }, dest)
-	if not res then return { ok = false, stage = "restore", text = reason } end
+	if not res then
+		recordOperation("restore", title, "failed", reason)
+		return { ok = false, stage = "restore", text = reason }
+	end
+	local done = res.rc == 0
 	local out = res.out
+	local detail
 	if snap.count and snap.count > 0 then
 		out = out .. "\n\npre-restore snapshot: " .. snap.path .. "/" .. title
+		detail = "snapshot: " .. snap.path .. "/" .. title
 	else
 		out = out .. "\n\n(no current saves were snapshotted)"
+		detail = "no saves snapshotted"
 	end
-	return { ok = res.rc == 0, stage = res.rc == 0 and "completed" or "restore", text = out }
+	recordOperation("restore", title, done and "ok" or "failed", detail)
+	return { ok = done, stage = done and "completed" or "restore", text = out }
+end
+
+local function cmdCloudHistory(limit)
+	local content = readFile(cloudRoot() .. "/operations.log")
+	if not content or trim(content) == "" then
+		print("no operations recorded yet")
+		return 0
+	end
+	local rows = parseOperationLog(content)
+	if #rows == 0 then
+		print("no operations recorded yet")
+		return 0
+	end
+	for i = #rows, math.max(1, #rows - (limit or 20) + 1), -1 do
+		local r = rows[i]
+		print(string.format("%s  %-8s %-24s %-6s %s",
+			os.date("!%Y-%m-%d %H:%M", r.time), r.op, r.title, r.outcome, r.detail or ""))
+	end
+	return 0
 end
 
 -- Commands the page is allowed to ask for. Everything is executed by the CLI
@@ -3044,6 +3118,9 @@ local function handlePanelCommand(fn, raw, channel)
 		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
 	elseif fn == "cloud.pullDryRun" then
 		local rc, text = captureCall(cmdCloudPull, true)
+		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
+	elseif fn == "cloud.history" then
+		local rc, text = captureCall(cmdCloudHistory, 20)
 		return string.format('{"ok":%s,"text":%s}', rc == 0 and "true" or "false", jsonString(text))
 	elseif fn == "logs.save" then
 		local rc, text = captureCall(cmdLogsSave)
@@ -3377,6 +3454,7 @@ ember — Steam library tooling
   ember cloud <setup|push|pull|status|conflicts|gc [--apply]|resolve <account>/<app>/<path> local|remote>
                                       sync saves, inspect conflicts, reclaim blobs
   ember cloud push|pull --dry-run    preview a sync: what would upload, download or delete
+  ember cloud history [n]           show recorded backup/restore operations, newest first
   ember cloud backup [name]          find a title's saves via ludusavi and back them up
   ember cloud restore [name]         snapshot current saves first, then restore via ludusavi
   ember doctor [--json]             check the whole stack (JSON for tooling)
@@ -3400,6 +3478,7 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		cloud_parse_manifest = parseCloudManifest,
 		cloud_divergences = cloudDivergences,
 		cloud_dry_run = parseDryRun,
+		parse_operation_log = parseOperationLog,
 		parse_release_manifest = parseReleaseManifest,
 		flavor_of_cmdline = flavorOfCmdline,
 		build_from_log_text = buildFromLogText,
@@ -3437,34 +3516,37 @@ local function cmdCloudSaveOp(op, ...)
 	-- title into one entry, so a failed restore would otherwise leave no
 	-- copy of what it overwrote. An interactive restore names no title, so
 	-- there is nothing to snapshot; say so instead of implying coverage.
-	if op == "restore" then
-		local title
-		for _, a in ipairs({ ... }) do
-			if not tostring(a):match("^%-%-") then
-				title = tostring(a)
-				break
-			end
+	local title
+	local restoreDetail
+	for _, a in ipairs({ ... }) do
+		if not tostring(a):match("^%-%-") then
+			title = tostring(a)
+			break
 		end
-		if title then
-			local snap = snapshotBeforeRestore(title)
-			if snap.error then
-				io.stderr:write("ember: " .. snap.error .. "\n")
-				return 1
-			end
-			if not snap.allowed then
-				io.stderr:write("ember: pre-restore snapshot failed, nothing restored:\n")
-				if snap.out and snap.out ~= "" then io.stderr:write(snap.out .. "\n") end
-				return 1
-			end
-			if snap.count and snap.count > 0 then
-				print("pre-restore snapshot: " .. snap.path .. "/" .. title)
-			else
-				print("(no current saves were snapshotted)")
-			end
+	end
+	if op == "restore" and title then
+		local snap = snapshotBeforeRestore(title)
+		if snap.error then
+			recordOperation("restore", title, "failed", snap.error)
+			io.stderr:write("ember: " .. snap.error .. "\n")
+			return 1
+		end
+		if not snap.allowed then
+			recordOperation("restore", title, "failed", "pre-restore snapshot failed")
+			io.stderr:write("ember: pre-restore snapshot failed, nothing restored:\n")
+			if snap.out and snap.out ~= "" then io.stderr:write(snap.out .. "\n") end
+			return 1
+		end
+		if snap.count and snap.count > 0 then
+			print("pre-restore snapshot: " .. snap.path .. "/" .. title)
+			restoreDetail = "snapshot: " .. snap.path .. "/" .. title
 		else
-			io.stderr:write("ember: interactive restore takes no pre-restore snapshot; ")
-			io.stderr:write("name a title (ember cloud restore \"<Title>\") to snapshot it first.\n")
+			print("(no current saves were snapshotted)")
+			restoreDetail = "no saves snapshotted"
 		end
+	elseif op == "restore" then
+		io.stderr:write("ember: interactive restore takes no pre-restore snapshot; ")
+		io.stderr:write("name a title (ember cloud restore \"<Title>\") to snapshot it first.\n")
 	end
 	-- Each argument is quoted on its own: titles contain spaces, and ludusavi
 	-- flags (--preview, --force) must stay flags instead of dissolving into
@@ -3488,7 +3570,12 @@ local function cmdCloudSaveOp(op, ...)
 	end
 	print("ember: selection and confirmation happen inside ludusavi.")
 	local ok_run = os.execute(cmd)
-	return ok_run == true and 0 or 1
+	local done = ok_run == true
+	if title then
+		recordOperation(op, title, done and "ok" or "failed",
+			done and restoreDetail or ("ludusavi " .. op .. " failed"))
+	end
+	return done and 0 or 1
 end
 
 local command = arg[1]
@@ -3529,6 +3616,7 @@ elseif command == "cloud" then
 	elseif sub == "conflicts" then os.exit(cmdCloudConflicts())
 	elseif sub == "resolve" then os.exit(cmdCloudResolve(arg[3], arg[4]))
 	elseif sub == "gc" then os.exit(cmdCloudGC(arg[3] == "--apply"))
+	elseif sub == "history" then os.exit(cmdCloudHistory(tonumber(arg[3]) or 20))
 	elseif sub == "backup" then
 		os.exit(cmdCloudSaveOp("backup", table.unpack(arg, 3)))
 	elseif sub == "restore" then

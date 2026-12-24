@@ -15,6 +15,7 @@ cli=${EMBER_CLI:-$repo/packages/cli/ember.lua}
 work=${TMPDIR:-/tmp}/ember-save-restore-$$
 stub="$work/bin/ludusavi"
 store="$work/config/ember/cloud"
+oplog="$store/operations.log"
 
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin" "$store/ludusavi/Some Game"
@@ -62,6 +63,7 @@ check "failed snapshot exits non-zero" "test $code1 -ne 0"
 check "failure names the snapshot stage" "printf '%s' \"\$out1\" | grep -q 'snapshot failed'"
 check "nothing was restored" "test ! -f '$work/restored'"
 check "restore was never invoked" "! grep -q '^restore' '$work/calls.log'"
+check "refused restore is recorded" "grep -q 'restore.*Some Game.*failed' '$oplog'"
 
 # 2. A clean snapshot proceeds, and the snapshot went to the sibling tree.
 rm -f "$work/restored" "$work/calls.log"
@@ -74,6 +76,7 @@ check "snapshot went to the sibling tree" "grep -q 'ludusavi-pre-restore' '$work
 check "snapshot directory created" "test -d '$store/ludusavi-pre-restore'"
 check "restore reports the snapshot" "printf '%s' \"\$out2\" | grep -q 'pre-restore snapshot:'"
 check "backup targeted the title" "head -1 '$work/calls.log' | grep -q 'Some Game'"
+check "restore recorded with its snapshot" "grep -q 'restore.*ok.*snapshot:' '$oplog'"
 
 # 3. A snapshot with zero detected saves has nothing to protect: proceed.
 rm -f "$work/restored" "$work/calls.log"
@@ -82,6 +85,7 @@ code3=${code3:-0}
 check "zero-save snapshot exits zero" "test $code3 -eq 0"
 check "restore ran after zero-save snapshot" "test -f '$work/restored'"
 check "zero-save case says nothing was snapshotted" "printf '%s' \"\$out3\" | grep -q 'no current saves were snapshotted'"
+check "zero-save restore recorded" "grep -q 'no saves snapshotted' '$oplog'"
 
 # 4. An interactive restore names no title: no snapshot is possible, and the
 # command says so instead of implying coverage. The restore itself proceeds.
@@ -103,6 +107,16 @@ out4=$(EMBER_STUB_BACKUP_RC=1 EMBER_CLI_LIBRARY_ONLY=1 EMBER_CLI="$cli" lua -e '
 check "panel restore shares the gate" "printf '%s' \"\$out4\" | grep -q '\"ok\":false'"
 check "panel restore names the snapshot stage" "printf '%s' \"\$out4\" | grep -q '\"stage\":\"snapshot\"'"
 check "panel restore with a failed snapshot restores nothing" "test ! -f '$work/restored'"
+
+# 6. Backups by title are recorded too, and `cloud history` reports them.
+lua "$cli" cloud backup "Some Game" >/dev/null 2>&1 || backup_code=$?
+backup_code=${backup_code:-0}
+check "titled backup exits zero" "test $backup_code -eq 0"
+check "backup recorded" "grep -q 'backup.*Some Game.*ok' '$oplog'"
+hist=$(lua "$cli" cloud history 5 2>&1) || hist_code=$?
+check "history exits zero" "test ${hist_code:-0} -eq 0"
+check "history lists the operations" "printf '%s' \"\$hist\" | grep -q 'Some Game'"
+check "history shows outcomes" "printf '%s' \"\$hist\" | grep -q 'ok'"
 
 if [ "$failures" -gt 0 ]; then
   printf '%d test(s) failed\n' "$failures"

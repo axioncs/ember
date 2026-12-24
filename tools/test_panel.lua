@@ -224,6 +224,7 @@ check("cloud.conflicts reports failure", okTrue(lib.panel_command("cloud.conflic
 check("cloud.pushDryRun reports failure", okTrue(lib.panel_command("cloud.pushDryRun", "", "stable")), false)
 check("cloud.status stays a report", okTrue(lib.panel_command("cloud.status", "", "stable")), true)
 check("cloud.gc dry run is a report", okTrue(lib.panel_command("cloud.gc", "", "stable")), true)
+check("cloud.history is a report", okTrue(lib.panel_command("cloud.history", "", "stable")), true)
 
 check("cloud gcApply wired", okTrue(lib.panel_command("cloud.gcApply", "", "stable")), true)
 
