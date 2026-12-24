@@ -121,12 +121,22 @@ tar --sort=name \
 # ember-manifest.json, so a client does not have to parse the API.
 digest=$(cut -d' ' -f1 "$dist/$out.sha256")
 size=$(wc -c < "$dist/$out" | tr -d ' ')
+
+# Optional: the Steam client build this release's pattern catalog was verified
+# against. The CLI compares it with the installed build in `ember update`.
+vb=""
+if [ -f "$root/STEAM_CLIENT_VERIFIED" ]; then
+	vb=$(tr -dc '0-9' < "$root/STEAM_CLIENT_VERIFIED")
+fi
+vb_field=""
+[ -n "$vb" ] && vb_field=",\"steam_client_verified_build\":$vb"
+
 case "$tag" in
 	*-beta*) channel=beta ;;
 	*) channel=stable ;;
 esac
 cat > "$dist/ember-manifest.json" <<JSON
-{"schema":1,"tag":"$tag","channel":"$channel","version":"${tag#v}","artifact":"$out","size":$size,"sha256":"$digest","url":"https://github.com/axioncs/ember/releases/download/$tag/$out","sha256_url":"https://github.com/axioncs/ember/releases/download/$tag/$out.sha256"}
+{"schema":1,"tag":"$tag","channel":"$channel","version":"${tag#v}","artifact":"$out","size":$size,"sha256":"$digest","url":"https://github.com/axioncs/ember/releases/download/$tag/$out","sha256_url":"https://github.com/axioncs/ember/releases/download/$tag/$out.sha256"$vb_field}
 JSON
 
 printf '%s\n' "$dist/$out"

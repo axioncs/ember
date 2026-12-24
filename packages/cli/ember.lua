@@ -316,6 +316,86 @@ local function steamProcesses()
 	}
 end
 
+-- Which sandbox shape a process list belongs to. Steam's own wrapper chain
+-- (pressure-vessel, srt-bwrap) is normal and never matches; flatpak and snap
+-- installs are the shapes where the audit library cannot load into the client.
+local function flavorOfCmdline(cl)
+	if cl:find("flatpak", 1, true) or cl:find("/app/extra/", 1, true) then
+		return "flatpak"
+	end
+	if cl:find("/snap/", 1, true) then
+		return "snap"
+	end
+	return nil
+end
+
+local function sandboxFlavor(pids)
+	for _, pid in ipairs(pids or {}) do
+		local flavor = flavorOfCmdline(sh("tr '\\0' ' ' < /proc/" .. pid .. "/cmdline 2>/dev/null"))
+		if flavor then return flavor end
+	end
+	return nil
+end
+
+-- The newest steam_client_steamrt64 build the updater reported installing.
+-- Pure over the log text so the fixture tests can drive it.
+local function buildFromLogText(text)
+	local last
+	for build in (text or ""):gmatch("steam_client_steamrt64 version (%d+)") do
+		last = build
+	end
+	return last
+end
+
+local function clientBuild()
+	local text = sh("grep -o 'steam_client_steamrt64 version [0-9]*' '"
+		.. steamRoot() .. "/logs/console-linux.txt' 2>/dev/null | tail -1")
+	return buildFromLogText(text)
+end
+
+-- Byte 5 of the ELF header (e_ident[4]) is the class: 01 = 32-bit, 02 =
+-- 64-bit; bytes 1-4 are the 7f 'E' 'L' 'F' magic. od ships with coreutils,
+-- which every ember PATH already carries; readelf does not.
+local function classFromOd(out)
+	local toks = {}
+	for tok in (out or ""):gmatch("%x%x") do toks[#toks + 1] = tok end
+	-- Without the magic this is not an ELF header, and the answer is unknown
+	-- rather than 32 or 64.
+	if #toks < 8 or toks[1] ~= "7f" or toks[2] ~= "45" then return nil end
+	if toks[5] == "01" then return 32 end
+	if toks[5] == "02" then return 64 end
+	return nil
+end
+
+local function elfClass(path)
+	return classFromOd(sh("od -An -tx1 -N8 '" .. path .. "' 2>/dev/null"))
+end
+
+-- The pattern verdict of an append-only log. An abort stays in the log
+-- forever, so plain presence-testing convicts a fixed build. Order decides:
+-- a start marker after the last abort, with no pattern-failure line after
+-- that one, means the latest injection attempt resolved the catalog. The
+-- core logs no success-only line, so absence-after-a-start is the evidence.
+local function patternsVerdict(log)
+	if not log or log == "" then return "unknown" end
+	if not log:find("Failed to find all patterns", 1, true) then
+		return "ok"
+	end
+	local lastFail, from = 0, 1
+	while true do
+		local a, b = log:find("Failed to find all patterns", from, true)
+		if not a then break end
+		lastFail, from = b, b + 1
+	end
+	local tail = log:sub(lastFail)
+	local started = tail:find("claimed hooking pass", 1, true)
+		or tail:find("already claimed", 1, true)
+	if started and not tail:find("Pattern not found", 1, true) then
+		return "superseded"
+	end
+	return "failed"
+end
+
 local function cmdStatus()
 	print("steam root:     " .. steamRoot())
 
@@ -430,6 +510,36 @@ local function collectDoctor()
 		line("steam root", "not found", "fail")
 	end
 
+	-- Which client branch the updater runs, its build, and whether the core's
+	-- ELF class matches it. A class mismatch makes ld.so refuse the library
+	-- before any hook runs, and every symptom downstream looks like an
+	-- installer fault.
+	do
+		local sentinel = isFile(root .. "/.steam-disable-steamrt64-client")
+		local bin = sentinel and (root .. "/ubuntu12_32/steam") or (root .. "/steamrt64/steam")
+		local value = sentinel and "32-bit client forced" or "steamrt64"
+		local build = clientBuild()
+		if build then value = value .. ", build " .. build end
+		local state = "info"
+		if isFile(bin) then
+			local class = elfClass(bin)
+			local want = sentinel and 32 or 64
+			if class == want then
+				value = value .. ", " .. (class == 64 and "64-bit" or "32-bit") .. " (matches core)"
+				state = "ok"
+			elseif class then
+				value = value .. ", " .. class .. "-bit client - the core cannot load"
+				state = "fail"
+			else
+				value = value .. ", unreadable ELF header"
+				state = "warn"
+			end
+		else
+			value = value .. ", binary not present yet"
+		end
+		line("client binary", value, state)
+	end
+
 	local p = steamProcesses()
 	local pids = p.pids
 
@@ -456,6 +566,10 @@ local function collectDoctor()
 		if #parts > 0 then
 			line("processes", table.concat(parts, ", "), "info")
 		end
+		local flavor = sandboxFlavor(pids)
+		if flavor then
+			line("sandbox", flavor .. "-installed client - ember cannot inject: the audit library must load into the client process, and the sandbox is not that process", "fail")
+		end
 		line("core", "-", "fail")
 	else
 		line("client", string.format("running (%d process(es))", #pids), "ok")
@@ -476,7 +590,12 @@ local function collectDoctor()
 				end
 			end
 			if audit == "" then
-				line("core", "client started without ember - launch it with steam-ember", "fail")
+				local flavor = sandboxFlavor(pids)
+				if flavor then
+					line("core", flavor .. "-wrapped client - ember cannot inject into a sandboxed client", "fail")
+				else
+					line("core", "client started without ember - launch it with steam-ember", "fail")
+				end
 			else
 				line("core", "LD_AUDIT set but not loaded - see the terminal output", "fail")
 			end
@@ -497,6 +616,18 @@ local function collectDoctor()
 			line("config", "ok, depot language follows the client", "ok")
 		else
 			line("config", "ok, depot languages [" .. trim(lang) .. "]", "ok")
+		end
+		-- A world-readable config.yaml exposes app tokens and CD keys to every
+		-- local account. Tighten it here so an install predating the core fix
+		-- repairs itself on the next doctor run.
+		local cfgPath = configDir() .. "/config.yaml"
+		local mode = trim(sh("stat -c %a '" .. cfgPath .. "' 2>/dev/null"))
+		if mode ~= "" and mode ~= "600" then
+			if ok("chmod 600 '" .. cfgPath .. "'") then
+				line("config perms", "was " .. mode .. ", tightened to 600", "ok")
+			else
+				line("config perms", "was " .. mode .. " and could not be tightened - chmod 600 it", "warn")
+			end
 		end
 	else
 		line("config", configDir() .. "/config.yaml missing", "warn")
@@ -533,6 +664,19 @@ local function collectDoctor()
 			line("cloud", "no CloudRemote set - saves stay local", "warn")
 		else
 			line("cloud", string.format("%s (%s)", remote, cloudRemotePath() .. "/"), "ok")
+			-- An expired provider token otherwise reads as "cloud broken" only
+			-- when a push fails minutes later. Probe now; EMBER_DOCTOR_NO_NET=1
+			-- skips it for offline runs.
+			if os.getenv("EMBER_DOCTOR_NO_NET") ~= "1" then
+				local rc = trim(sh("timeout 5 rclone lsf '" .. cloudRemotePath() .. "' >/dev/null 2>&1; echo $?"))
+				if rc == "0" then
+					line("cloud remote", "reachable", "ok")
+				elseif rc == "124" then
+					line("cloud remote", "probe timed out after 5s", "warn")
+				else
+					line("cloud remote", "not reachable (exit " .. rc .. ") - token expired, quota, or network", "warn")
+				end
+			end
 		end
 	else
 		line("cloud", "no store yet", "info")
@@ -574,14 +718,17 @@ local function collectDoctor()
 		local state = p.clientSeen and "fail" or "info"
 		line("log", "empty - the core never initialised", state)
 	else
-		if log:find("Failed to find all patterns", 1, true) then
+		local verdict = patternsVerdict(log)
+		if verdict == "superseded" then
+			line("patterns", "resolved (last abort superseded by a clean start)", "ok")
+		elseif verdict == "ok" then
+			line("patterns", "resolved", "ok")
+		else
 			local names = {}
 			for name in log:gmatch("Pattern not found: ([^\n]+)") do
 				table.insert(names, name)
 			end
 			line("patterns", "FAILED: " .. (#names > 0 and table.concat(names, ", ") or "see log"), "fail")
-		else
-			line("patterns", "resolved", "ok")
 		end
 
 		if log:find("did not finish; running vanilla", 1, true) then
@@ -879,8 +1026,12 @@ local function parseReleaseManifest(text)
 	local version = text:match('"version"%s*:%s*"([^"]+)"')
 	local sha = text:match('"sha256"%s*:%s*"([0-9a-f]+)"')
 	local channel = text:match('"channel"%s*:%s*"([^"]+)"')
+	-- Optional: the Steam client build this release's pattern catalog was
+	-- verified against. Numeric or quoted; absent on older releases.
+	local verified = text:match('"steam_client_verified_build"%s*:%s*"?([0-9]+)')
 	if not tag or not version then return nil end
-	return { tag = tag, version = version, sha256 = sha, channel = channel or "stable" }
+	return { tag = tag, version = version, sha256 = sha, channel = channel or "stable",
+		verified_build = verified }
 end
 
 -- The release publishes ember-manifest.json with a stable latest/ URL. Fall
@@ -910,11 +1061,6 @@ end
 local function latestRelease(channel)
 	if channel == "beta" then return latestBetaRelease() end
 	return latestStableRelease()
-end
-
-local function latestVersion(channel)
-	local release = latestRelease(channel)
-	return release and release.tag or ""
 end
 
 -- The launcher files belong to the installer, not to ember's state, so the
@@ -1158,7 +1304,8 @@ local function cmdUpdate(checkOnly, channel)
 	end
 
 	local installed = installedVersion()
-	local latest = latestVersion(channel)
+	local release = latestRelease(channel)
+	local latest = release and release.tag or ""
 	if latest == "" then
 		io.stderr:write("ember: cannot reach github.com to check for releases\n")
 		return 1
@@ -1167,6 +1314,19 @@ local function cmdUpdate(checkOnly, channel)
 	print(string.format("channel    %s", channel))
 	print(string.format("installed  %s", installed ~= "" and installed or "unknown"))
 	print(string.format("latest     %s", latest))
+
+	-- The manifest may name the client build this release's catalog was
+	-- verified against. A mismatch is early warning, not a verdict: doctor is
+	-- what says whether patterns actually resolved on the running client.
+	if release and release.verified_build then
+		local build = clientBuild()
+		if build and build ~= release.verified_build then
+			print(string.format(
+				"note       catalog verified against client build %s; installed build is %s",
+				release.verified_build, build))
+			print("           after a client update run `ember doctor` to confirm patterns still resolve")
+		end
+	end
 
 	-- A source install is stamped <tag>+source-<sha>: it must never compare
 	-- equal to the release tag, or `ember update` calls it current while it
@@ -2945,6 +3105,8 @@ ember — Steam library tooling
   ember ui [status|attach|watch [seconds] [--quiet]]  CDP endpoint and agent
   ember cloud <setup|push|pull|status|conflicts|gc [--apply]|resolve <account>/<app>/<path> local|remote>
                                       sync saves, inspect conflicts, reclaim blobs
+  ember cloud backup [name]          find a title's saves via ludusavi and back them up
+  ember cloud restore [name]         restore backed-up saves via ludusavi
   ember doctor [--json]             check the whole stack (JSON for tooling)
   ember logs save [path]            write a scrubbed log bundle for support
   ember update [--check] [--channel stable|beta]  update to the latest release
@@ -2966,10 +3128,42 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		cloud_parse_manifest = parseCloudManifest,
 		cloud_divergences = cloudDivergences,
 		parse_release_manifest = parseReleaseManifest,
+		flavor_of_cmdline = flavorOfCmdline,
+		build_from_log_text = buildFromLogText,
+		class_from_od = classFromOd,
+		patterns_verdict = patternsVerdict,
 		panel_command = handlePanelCommand,
 		panel_queue_split = splitQueueObjects,
 		watch_expired = watchExpired,
 	}
+end
+
+-- Save discovery through Ludusavi: it knows where hundreds of titles keep
+-- saves, across Steam, Lutris, Heroic and non-Steam launchers. ember shells
+-- out rather than reimplementing its manifest database, the same way cloud
+-- sync shells out to rclone instead of owning provider credentials. Selection
+-- and confirmation happen inside ludusavi; this only puts it on the PATH and
+-- passes the query through.
+local function cmdCloudSaveOp(op, ...)
+	local have = trim(sh("command -v ludusavi 2>/dev/null"))
+	if have == "" then
+		io.stderr:write("ember: ludusavi not found on PATH.\n")
+		io.stderr:write("  NixOS: the ember CLI package ships it after a rebuild.\n")
+		io.stderr:write("  Other distros: install ludusavi and re-run.\n")
+		return 1
+	end
+	local query = ""
+	for i = 1, select("#", ...) do
+		local part = select(i, ...)
+		query = query == "" and part or (query .. " " .. part)
+	end
+	local cmd = "'" .. have .. "' " .. op
+	if query ~= "" then
+		cmd = cmd .. " '" .. query:gsub("'", "'\\''") .. "'"
+	end
+	print("ember: selection and confirmation happen inside ludusavi.")
+	local ok_run = os.execute(cmd)
+	return ok_run == true and 0 or 1
 end
 
 local command = arg[1]
@@ -3010,6 +3204,10 @@ elseif command == "cloud" then
 	elseif sub == "conflicts" then os.exit(cmdCloudConflicts())
 	elseif sub == "resolve" then os.exit(cmdCloudResolve(arg[3], arg[4]))
 	elseif sub == "gc" then os.exit(cmdCloudGC(arg[3] == "--apply"))
+	elseif sub == "backup" then
+		os.exit(cmdCloudSaveOp("backup", table.unpack(arg, 3)))
+	elseif sub == "restore" then
+		os.exit(cmdCloudSaveOp("restore", table.unpack(arg, 3)))
 	else os.exit(cmdCloud()) end
 elseif command == "logs" then
 	if arg[2] == "save" then

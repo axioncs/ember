@@ -116,6 +116,48 @@ check("garbage manifest rejected", lib.parse_release_manifest("not json"), nil)
 check("stable channel defaults", release and release.channel, "stable")
 local beta = lib.parse_release_manifest('{"tag":"v0.9.0-beta.1","version":"0.9.0-beta.1","channel":"beta","sha256":"ab12"}')
 check("beta channel parsed", beta and beta.channel, "beta")
+check("verified build absent by default", release and release.verified_build, nil)
+local pinned = lib.parse_release_manifest('{"tag":"v0.10.0-beta","version":"0.10.0-beta","steam_client_verified_build":1797911173}')
+check("verified build numeric", pinned and pinned.verified_build, "1797911173")
+local quoted = lib.parse_release_manifest('{"tag":"x","version":"x","steam_client_verified_build":"123"}')
+check("verified build quoted", quoted and quoted.verified_build, "123")
+
+-- flavorOfCmdline: the two sandbox shapes, and Steam's own wrappers that must
+-- never match them.
+check("flavor flatpak", lib.flavor_of_cmdline("/usr/bin/flatpak run com.valvesoftware.Steam"), "flatpak")
+check("flavor app-extra", lib.flavor_of_cmdline("bwrap --args /app/extra/steam -pipeway"), "flatpak")
+check("flavor snap", lib.flavor_of_cmdline("/snap/steam/123/usr/bin/steam"), "snap")
+check("flavor plain client", lib.flavor_of_cmdline("/home/u/.local/share/Steam/steamrt64/steam"), nil)
+check("flavor pressure-vessel wrapper", lib.flavor_of_cmdline("srt-bwrap --ld-audit=/nix/store/x/ember-core.so"), nil)
+check("flavor webhelper", lib.flavor_of_cmdline("/home/u/.local/share/Steam/steamrt64/steamwebhelper"), nil)
+
+-- buildFromLogText: the last updater line wins; absent stays nil.
+check("build last wins", lib.build_from_log_text(
+	"steam_client_steamrt64 version 111, installed version 111\nsteam_client_steamrt64 version 222, installed version 222"), "222")
+check("build single", lib.build_from_log_text("Downloaded new manifest: /steam_client_steamrt64 version 999"), "999")
+check("build absent", lib.build_from_log_text("no updater lines here"), nil)
+check("build nil input", lib.build_from_log_text(nil), nil)
+
+-- classFromOd: e_ident magic then the class byte (offset 4). A header without
+-- the magic is unknown, not 32 or 64.
+check("class 64-bit", lib.class_from_od(" 7f 45 4c 46 02 00 01 00"), 64)
+check("class 32-bit", lib.class_from_od(" 7f 45 4c 46 01 01 01 03"), 32)
+check("class garbage", lib.class_from_od(""), nil)
+check("class nil input", lib.class_from_od(nil), nil)
+check("class no magic", lib.class_from_od(" 02 00 01 00 00 00 00 00"), nil)
+check("class short", lib.class_from_od(" 7f 45 4c 46 02"), nil)
+
+-- patternsVerdict: an append-only log orders, presence-testing convicts.
+check("verdict empty", lib.patterns_verdict(""), "unknown")
+check("verdict nil", lib.patterns_verdict(nil), "unknown")
+check("verdict clean log", lib.patterns_verdict("[Info] Config: x\n[Info] Cloud: listening"), "ok")
+check("verdict abort alone", lib.patterns_verdict("[Warn] Failed to find all patterns! Aborting..."), "failed")
+check("verdict aborted then clean start", lib.patterns_verdict(
+	"[Warn] Failed to find all patterns! Aborting...\n[Info] load: claimed hooking pass\n[Info] Config: x"), "superseded")
+check("verdict later failure wins", lib.patterns_verdict(
+	"[Info] load: claimed hooking pass\n[Warn] Pattern not found: Foo\n[Warn] Failed to find all patterns! Aborting..."), "failed")
+check("verdict start marker required", lib.patterns_verdict(
+	"[Warn] Failed to find all patterns! Aborting...\n[Info] Config: x"), "failed")
 
 if failures > 0 then
 	io.stderr:write(("%d test(s) failed\n"):format(failures))

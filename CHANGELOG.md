@@ -1,5 +1,46 @@
 # Changelog
 
+## v0.10.0-beta
+
+### Doctor
+
+- New `client binary` line: the client branch the updater runs (steamrt64, or
+  the 32-bit sentinel), the newest build it reported installing, and an ELF
+  class check against the core. A class mismatch makes ld.so refuse the
+  library before any hook runs, and every symptom downstream looks like an
+  installer fault.
+- Sandboxed clients are named: a flatpak or snap install now reports why ember
+  cannot inject — the audit library must load into the client process, and the
+  sandbox is not that process — instead of only listing process names.
+- The configured cloud remote is probed once (`rclone lsf`, five-second
+  ceiling) so an expired token surfaces in `doctor` instead of mid-push.
+  `EMBER_DOCTOR_NO_NET=1` skips the probe for offline runs.
+- A world-readable `config.yaml` is tightened to 600 on the spot, so installs
+  predating the core fix repair themselves.
+- The `patterns` verdict reads the log in order: an abort followed by a clean
+  start and no further pattern failures reports resolved instead of convicting
+  every run since the first stale catalog.
+
+### Updates
+
+- `ember-manifest.json` can carry `steam_client_verified_build`; `ember update`
+  prints a note when the installed client build differs from it. This release
+  seeds it with the build the current catalog resolves against on a real
+  client.
+
+### Cloud saves
+
+- `ember cloud backup [name]` and `ember cloud restore [name]` shell out to
+  ludusavi for save discovery across Steam, Lutris, Heroic and non-Steam
+  launchers. The CLI package ships ludusavi on NixOS; elsewhere it must be
+  installed. Transport stays rclone — no provider credentials move into ember.
+
+### Security
+
+- `config.yaml` (app tokens, CD keys) and its directory are written owner-only
+  now: the core tightens all three write paths, and the installer chmods after
+  editing.
+
 ## v0.9.7
 
 ### Pattern catalog

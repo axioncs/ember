@@ -5,6 +5,7 @@
   unzip,
   curl,
   rclone,
+  ludusavi,
   coreutils,
   procps,
   cdp,
@@ -12,7 +13,7 @@
 }:
 stdenv.mkDerivation {
   pname = "ember-cli";
-  version = "0.9.7";
+  version = "0.10.0-beta";
 
   src = ./.;
 
@@ -32,7 +33,7 @@ stdenv.mkDerivation {
     install -m644 ${cdp}/share/ember/themes/example.css $out/share/ember/themes/example.css
     makeWrapper ${lua5_4}/bin/lua $out/bin/ember \
       --add-flags "$out/share/ember/ember.lua" \
-      --prefix PATH : ${lib.makeBinPath [ unzip curl rclone coreutils procps ]}
+      --prefix PATH : ${lib.makeBinPath [ unzip curl rclone ludusavi coreutils procps ]}
     runHook postInstall
   '';
 

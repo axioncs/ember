@@ -610,6 +610,9 @@ setup_cloud() {
 		printf '\n# rclone remote ember cloud syncs saves with\nCloudRemote: %s\n' \
 			"$selected" >> "$CONFIG_FILE"
 	fi
+	# The config carries app tokens and CD keys; the writer's umask is not ours.
+	chmod 700 "$(dirname "$CONFIG_FILE")" 2>/dev/null || true
+	chmod 600 "$CONFIG_FILE" 2>/dev/null || true
 	printf '  Cloud saves will sync to %s\n' "$selected"
 	printf '  Upload with: ember cloud push\n\n'
 }
