@@ -191,10 +191,15 @@ in
       default = false;
       description = ''
         Periodically push ember's save store to the rclone remote named by
-        <option>cloudRemote</option>. Off by default: the push runs
-        <command>rclone sync</command>, which makes the remote match this
-        machine, and a timer running that against a remote you have not
-        configured produces a journal entry every interval.
+        <option>cloudRemote</option>. Off by default. Enabling it authorizes
+        the timer to make the remote match this machine with
+        <command>rclone sync</command>, including deleting remote files that
+        no longer exist locally — the generated service therefore runs
+        <command>ember cloud push --yes</command>, since a timer has no
+        terminal to confirm at. Manual syncs are unaffected and still require
+        explicit approval when they would delete anything. A timer running
+        against a remote you have not configured produces a journal entry
+        every interval.
       '';
     };
 
@@ -244,12 +249,16 @@ in
     };
 
     # Cloud sync is opt-in. `rclone sync` makes the remote match this machine,
-    # so a timer against an unconfigured remote fails every interval.
+    # so a timer against an unconfigured remote fails every interval. Enabling
+    # the option authorizes the timer to delete remote files that no longer
+    # exist locally — that is what sync means — which is why the service passes
+    # --yes: it runs without a terminal, and manual syncs keep their
+    # confirmation. Off by default.
     systemd.user.services.ember-cloud-push = lib.mkIf cfg.cloudSync {
       description = "Push ember cloud saves to the configured rclone remote";
       serviceConfig = {
         Type = "oneshot";
-        ExecStart = "${cfg.cli}/bin/ember cloud push";
+        ExecStart = "${cfg.cli}/bin/ember cloud push --yes";
         TimeoutStartSec = 600;
         Nice = 10;
         IOSchedulingClass = "idle";

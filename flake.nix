@@ -151,6 +151,59 @@
           '';
           installPhase = "mkdir -p $out && touch $out/passed";
         };
+        # The NixOS-generated automatic cloud-push unit: --yes belongs to the
+        # explicitly enabled timer only (it has no terminal to confirm at),
+        # and nothing is installed unless cloudSync is turned on. Two full
+        # module evaluations, asserted on the rendered unit text.
+        # The NixOS-generated automatic cloud-push unit: --yes belongs to the
+        # explicitly enabled timer only (it has no terminal to confirm at),
+        # and nothing is installed unless cloudSync is turned on. Two full
+        # module evaluations, asserted on the rendered unit text.
+        nixosCloudSyncUnit =
+          let
+            systemName = "x86_64-linux";
+            # The supported evaluation entry point: importing the nixpkgs
+            # source's nixos directory evaluates a full module set.
+            evalNixos = import (nixpkgs + "/nixos");
+            mkCfg = cloudSync: (evalNixos {
+              system = systemName;
+              configuration = {
+                imports = [
+                  self.nixosModules.default
+                  {
+                    programs.ember.enable = true;
+                    programs.ember.cloudSync = cloudSync;
+                    programs.steam.enable = true;
+                    system.stateVersion = "24.05";
+                  }
+                ];
+              };
+            }).config;
+            enabledCfg = mkCfg true;
+            disabledCfg = mkCfg false;
+            execStart = enabledCfg.systemd.user.services."ember-cloud-push".serviceConfig.ExecStart;
+            timerOnEnabled =
+              if enabledCfg.systemd.user.timers ? "ember-cloud-push" then "yes" else "no";
+            serviceOffDisabled =
+              if disabledCfg.systemd.user.services ? "ember-cloud-push" then "no" else "yes";
+            timerOffDisabled =
+              if disabledCfg.systemd.user.timers ? "ember-cloud-push" then "no" else "yes";
+          in
+          pkgs.stdenv.mkDerivation {
+            pname = "ember-test-nixos-cloud-unit";
+            version = "0.10.0";
+            src = ./.;
+            buildPhase = ''
+              runHook preBuild
+              printf '%s' '${execStart}' > execstart.txt
+              grep -q 'cloud push --yes$' execstart.txt
+              [ '${timerOnEnabled}' = yes ]
+              [ '${serviceOffDisabled}' = yes ]
+              [ '${timerOffDisabled}' = yes ]
+              runHook postBuild
+            '';
+            installPhase = "mkdir -p $out && touch $out/passed";
+          };
         cloudstorePut = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cloudstore-put";
           version = "0.10.0-beta.1";
