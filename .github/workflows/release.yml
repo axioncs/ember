@@ -20,7 +20,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            git g++ make pkg-config ca-certificates curl \
+            git g++ make pkg-config ca-certificates curl python3 \
             zlib1g-dev libssl-dev libcurl4-openssl-dev
 
       - uses: actions/checkout@v4
