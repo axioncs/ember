@@ -14,8 +14,15 @@ local function ok(cmd)
 	return os.execute(cmd) == true
 end
 
-local function isDir(path) return ok("test -d '" .. path .. "'") end
-local function isFile(path) return ok("test -f '" .. path .. "'") end
+-- Single safe-quoting helper for every shell invocation built from a path:
+-- names may contain spaces, quotes or newlines, and naive '...' wrapping
+-- changes the command's meaning instead of protecting it.
+local function quoteArg(value)
+	return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
+end
+
+local function isDir(path) return ok("test -d " .. quoteArg(path)) end
+local function isFile(path) return ok("test -f " .. quoteArg(path)) end
 
 local function home()
 	return os.getenv("HOME") or error("HOME is not set")
@@ -66,12 +73,12 @@ local function stplugDir() return steamRoot() .. "/config/stplug-in" end
 local function storeDir() return configDir() .. "/manifests" end
 local function depotCacheDir() return steamRoot() .. "/depotcache" end
 
-local function mkdirp(path) ok("mkdir -p '" .. path .. "'") end
+local function mkdirp(path) ok("mkdir -p " .. quoteArg(path)) end
 
 local function listFiles(dir, suffix)
 	local out = {}
 	if not isDir(dir) then return out end
-	for name in sh("ls -1 '" .. dir .. "' 2>/dev/null"):gmatch("[^\n]+") do
+	for name in sh("ls -1 " .. quoteArg(dir) .. " 2>/dev/null"):gmatch("[^\n]+") do
 		if not suffix or name:sub(-#suffix) == suffix then
 			table.insert(out, name)
 		end
@@ -85,7 +92,7 @@ end
 local function listDirs(dir)
 	local out = {}
 	if not isDir(dir) then return out end
-	for name in sh("ls -1 '" .. dir .. "' 2>/dev/null"):gmatch("[^\n]+") do
+	for name in sh("ls -1 " .. quoteArg(dir) .. " 2>/dev/null"):gmatch("[^\n]+") do
 		local path = dir .. "/" .. name
 		if isDir(path) then table.insert(out, path) end
 	end
@@ -699,7 +706,7 @@ local function collectDoctor()
 			-- when a push fails minutes later. Probe now; EMBER_DOCTOR_NO_NET=1
 			-- skips it for offline runs.
 			if os.getenv("EMBER_DOCTOR_NO_NET") ~= "1" then
-				local rc = trim(sh("timeout 5 rclone lsf '" .. cloudRemotePath() .. "' >/dev/null 2>&1; echo $?"))
+				local rc = trim(sh("timeout 5 rclone lsf " .. quoteArg(cloudRemotePath()) .. " >/dev/null 2>&1; echo $?"))
 				if rc == "0" then
 					line("cloud remote", "reachable", "ok")
 				elseif rc == "124" then
@@ -1443,7 +1450,7 @@ end
 -- leaves behind, so a collision is caught either way.
 local function cloudAccountsAt(path)
 	local found = {}
-	local listing = trim(sh("rclone lsf --dirs-only '" .. path .. "' 2>/dev/null"))
+	local listing = trim(sh("rclone lsf --dirs-only " .. quoteArg(path) .. " 2>/dev/null"))
 	for name in listing:gmatch("([^\n]+)") do
 		local id = (name:gsub("/$", ""))
 		if id:match("^%d+$") then table.insert(found, id) end
@@ -1477,7 +1484,7 @@ end
 
 local function cloudCNMapRemote(dst)
 	local map = {}
-	local listing = trim(sh("rclone lsf -R --files-only --format p '" .. dst .. "' 2>/dev/null"))
+	local listing = trim(sh("rclone lsf -R --files-only --format p " .. quoteArg(dst) .. " 2>/dev/null"))
 	local keys = {}
 	for line in listing:gmatch("([^\n]+)") do
 		local account, app = line:match("^(%d+)/(%d+)/cn$")
@@ -1485,7 +1492,7 @@ local function cloudCNMapRemote(dst)
 	end
 	table.sort(keys)
 	for _, key in ipairs(keys) do
-		local raw = trim(sh("rclone cat '" .. dst .. key .. "/cn' 2>/dev/null"))
+		local raw = trim(sh("rclone cat " .. quoteArg(dst .. key .. "/cn") .. " 2>/dev/null"))
 		local n = raw:match("^%d+$")
 		map[key] = tonumber(n or "0") or 0
 	end
@@ -1571,7 +1578,7 @@ end
 
 local function cloudSnapshotRemote(dst)
 	local out = {}
-	local listing = trim(sh("rclone lsf -R --files-only --format p '" .. dst .. "' 2>/dev/null"))
+	local listing = trim(sh("rclone lsf -R --files-only --format p " .. quoteArg(dst) .. " 2>/dev/null"))
 	local keys = {}
 	for line in listing:gmatch("([^\n]+)") do
 		local account, app = line:match("^(%d+)/(%d+)/cn$")
@@ -1579,8 +1586,8 @@ local function cloudSnapshotRemote(dst)
 	end
 	table.sort(keys)
 	for _, key in ipairs(keys) do
-		local raw = trim(sh("rclone cat '" .. dst .. key .. "/cn' 2>/dev/null"))
-		local manifestRaw = sh("rclone cat '" .. dst .. key .. "/manifest' 2>/dev/null")
+		local raw = trim(sh("rclone cat " .. quoteArg(dst .. key .. "/cn") .. " 2>/dev/null"))
+		local manifestRaw = sh("rclone cat " .. quoteArg(dst .. key .. "/manifest") .. " 2>/dev/null")
 		out[key] = {
 			cn = tonumber(raw:match("^%d+$") or "0") or 0,
 			manifest = parseCloudManifest(manifestRaw),
@@ -1616,7 +1623,7 @@ end
 local function pruneConflicts(account, app)
 	local dir = conflictsDir(account, app)
 	local cutoff = tonumber(os.date("%Y%m%d%H%M%S", os.time() - 30 * 86400))
-	for name in sh("ls -1 '" .. dir .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+	for name in sh("ls -1 " .. quoteArg(dir) .. " 2>/dev/null"):gmatch("([^\n]+)") do
 		local stamp = name:match("%.(%d+)%.local$")
 		if stamp and tonumber(stamp) and tonumber(stamp) < cutoff then
 			sh("rm -f '" .. dir .. "/" .. name .. "'")
@@ -1719,7 +1726,7 @@ local function cloudUnreferencedBlobs(referenced)
 			for app in sh("ls -1 '" .. root .. "/" .. account .. "' 2>/dev/null"):gmatch("([^\n]+)") do
 				if app:match("^%d+$") then
 					local dir = root .. "/" .. account .. "/" .. app .. "/blobs"
-					for name in sh("ls -1 '" .. dir .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+					for name in sh("ls -1 " .. quoteArg(dir) .. " 2>/dev/null"):gmatch("([^\n]+)") do
 						if #name == 64 and name:match("^%x+$") and not referenced[name] then
 							table.insert(victims, { path = dir .. "/" .. name, size = fileSize(dir .. "/" .. name) })
 						end
@@ -1757,10 +1764,11 @@ local function renderDryRun(label, src, dst, uploads, deletes, uploadName, delet
 		print("nothing was changed")
 		return
 	end
+	-- Complete lists: a review showing a count plus "more" is not the exact
+	-- plan the user is about to approve.
 	local function list(name, items)
 		print(string.format("%s %d", name, #items))
-		for i = 1, math.min(#items, 20) do print("  " .. items[i]) end
-		if #items > 20 then print(string.format("  ... and %d more", #items - 20)) end
+		for i = 1, #items do print("  " .. items[i]) end
 	end
 	list(uploadName .. ":", uploads)
 	list(deleteName .. ":", deletes)
@@ -1769,8 +1777,14 @@ end
 
 -- One sync at a time: the panel and the CLI can trigger the same rclone run
 -- against the same remote, and two concurrent syncs interleave deletes and
--- uploads. The lock lives outside the synced tree so sync never carries it;
--- a lock whose writer is gone is stale and is taken over.
+-- uploads. The lock lives outside the synced tree so sync never carries it.
+-- Acquisition is a plain mkdir: atomic on Linux, so two racing acquirers see
+-- either an empty slot or a held one and never both enter. The owner writes a
+-- unique token into the lock directory and verifies it after writing; a dead
+-- or ownerless lock is recovered by renaming it aside before recreating, so
+-- concurrent recoveries cannot both proceed; release removes the lock only
+-- while this process's own token is still inside. Plain-file locks left by
+-- earlier versions are migrated or refused like any other holder.
 local function syncLockPath()
 	return configDir() .. "/.sync-lock"
 end
@@ -1781,23 +1795,74 @@ local function ownPid()
 	return tonumber(stat:match("^(%d+) %("))
 end
 
+local lockSeq = 0
+local heldLockToken = nil
+
+local function lockOwnerIsLive(holder, selfPid)
+	return holder and holder ~= selfPid and ok("kill -0 " .. holder .. " 2>/dev/null")
+end
+
 local function acquireSyncLock()
 	local path = syncLockPath()
 	local pid = ownPid()
 	if not pid then return false, "cannot determine this process's pid" end
-	local holder = tonumber((readFile(path) or ""):match("^(%d+)"))
-	if holder and holder ~= pid and ok("kill -0 " .. holder .. " 2>/dev/null") then
-		return false, "another sync is running (pid " .. holder .. ", lock " .. path .. ")"
+	mkdirp(configDir())
+	for _ = 1, 5 do
+		-- Legacy plain-file lock: refuse while its writer lives, else migrate.
+		if isFile(path) then
+			local holder = tonumber((readFile(path) or ""):match("^(%d+)"))
+			if lockOwnerIsLive(holder, pid) then
+				return false, "another sync is running (pid " .. holder .. ", lock " .. path .. ")"
+			end
+			ok("rm -f " .. quoteArg(path))
+		end
+		if ok("mkdir " .. quoteArg(path) .. " 2>/dev/null") then
+			lockSeq = lockSeq + 1
+			local token = pid .. "-" .. os.time() .. "-" .. lockSeq
+			local f = io.open(path .. "/owner", "w")
+			if not f then
+				ok("rmdir " .. quoteArg(path))
+				return false, "cannot write the sync lock (" .. path .. ")"
+			end
+			f:write(token .. "\n")
+			f:close()
+			-- Verify ownership after writing: if the directory was renamed
+			-- aside mid-acquisition, this process does not hold it.
+			if (readFile(path .. "/owner") or ""):gsub("%s+$", "") ~= token then
+				return false, "the sync lock changed hands during acquisition (" .. path .. ")"
+			end
+			heldLockToken = token
+			return true
+		end
+		-- Held. A live owner refuses; a dead or ownerless lock is recovered by
+		-- renaming it aside atomically, then looping onto fresh state. Whoever
+		-- wins the rename owns the recovery; the loser loops and sees the new
+		-- holder. A legitimate creator whose directory was taken over verifies
+		-- its token afterwards and backs off, so this cannot strand two holders.
+		local ownerRaw = readFile(path .. "/owner")
+		local holder = ownerRaw and tonumber(ownerRaw:match("^(%d+)-"))
+		if lockOwnerIsLive(holder, pid) then
+			return false, "another sync is running (pid " .. holder .. ", lock " .. path .. ")"
+		end
+		local aside = path .. ".dead." .. pid
+		if ok("mv " .. quoteArg(path) .. " " .. quoteArg(aside) .. " 2>/dev/null") then
+			ok("rm -rf " .. quoteArg(aside) .. " 2>/dev/null")
+		end
 	end
-	local f = io.open(path, "w")
-	if not f then return false, "cannot write " .. path end
-	f:write(tostring(pid) .. "\n")
-	f:close()
-	return true
+	return false, "the sync lock could not be acquired safely (" .. path .. ")"
 end
 
 local function releaseSyncLock()
-	os.remove(syncLockPath())
+	local path = syncLockPath()
+	local token = heldLockToken
+	heldLockToken = nil
+	if not token then return end
+	-- Only remove the lock while our own token is still inside: one that has
+	-- changed hands belongs to whoever holds it now.
+	local owner = (readFile(path .. "/owner") or ""):gsub("%s+$", "")
+	if owner == token then
+		ok("rm -rf " .. quoteArg(path) .. " 2>/dev/null")
+	end
 end
 
 -- The push/pull guards verbatim, extracted so the CLI, the panel preview and
@@ -1867,20 +1932,25 @@ end
 -- safe plan; only a clean rc 0 with no error lines yields a plan, empty or
 -- not. Returns plan, or nil plus the reason.
 local function syncPlan(src, dst)
-	local wrapped = sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' --exclude /operations.log '"
-		.. src .. "' '" .. dst .. "' 2>&1; echo EMBER-EXIT:$?")
-	local out = (wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
+	local wrapped = sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' --exclude /operations.log "
+		.. quoteArg(src) .. " " .. quoteArg(dst) .. " 2>&1; echo EMBER-EXIT:$?")
 	local rcText = wrapped:match("EMBER%-EXIT:(%d+)%s*$")
-	if #out > 800 then out = out:sub(1, 800) end
+	local full = (wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
+	-- Exit status, error markers, parsing and the fingerprint all see the
+	-- COMPLETE output. Only the human-readable diagnostic is capped: a
+	-- truncated tail would silently shrink the very plan being reviewed.
+	local function diagnostic(text)
+		if text == "" then return "" end
+		if #text <= 800 then return ": " .. text end
+		return ": " .. text:sub(1, 800) .. " ..."
+	end
 	if not rcText or tonumber(rcText) ~= 0 then
-		return nil, "sync planning failed (rclone exit " .. (rcText or "?") .. ")"
-			.. (out ~= "" and (": " .. out) or "")
+		return nil, "sync planning failed (rclone exit " .. (rcText or "?") .. ")" .. diagnostic(full)
 	end
-	if out:find("ERROR :", 1, true) or out:find("CRITICAL:", 1, true) then
-		return nil, "sync planning reported errors"
-			.. (out ~= "" and (": " .. out) or "")
+	if full:find("ERROR :", 1, true) or full:find("CRITICAL:", 1, true) then
+		return nil, "sync planning reported errors" .. diagnostic(full)
 	end
-	local uploads, deletes = parseDryRun(out)
+	local uploads, deletes = parseDryRun(full)
 	table.sort(uploads)
 	table.sort(deletes)
 	return { uploads = uploads, deletes = deletes }
@@ -1914,33 +1984,19 @@ local function confirmDestructive(label, src, dst, plan, opt, uploadName, delete
 	return true
 end
 
--- The final execution sequence every surface shares: take the lock, re-run
--- the guards under it, regenerate the plan, verify planning succeeded, and
--- compare against the approved fingerprint. Only a plan that still matches
--- executes. Guards run here again because a check that passed before the
--- lock means nothing once another operation can hold the store. Every exit
--- path releases the lock. Returns 0 synced, 1 refused (stderr explains),
--- 2 plan changed.
-local function executeUnderLock(direction, src, dst, approve)
-	local locked, lockErr = acquireSyncLock()
-	if not locked then
-		io.stderr:write("ember: " .. lockErr .. "\n")
-		return 1
-	end
-	local function refuse(code)
-		releaseSyncLock()
-		return code
-	end
+-- The body of a locked execution. Every outcome returns an rc; anything it
+-- raises is caught by the caller, which releases the lock regardless.
+local function guardedSyncBody(direction, src, dst, approve)
 	if direction == "push" then
-		if not cloudPushGuards(dst) then return refuse(1) end
+		if not cloudPushGuards(dst) then return 1 end
 	else
-		if not cloudPullGuards(src) then return refuse(1) end
+		if not cloudPullGuards(src) then return 1 end
 	end
 	local plan, planErr = syncPlan(src, dst)
 	if not plan then
 		io.stderr:write("ember: " .. planErr .. "\n")
 		io.stderr:write("ember: nothing synced; the plan could not be established\n")
-		return refuse(1)
+		return 1
 	end
 	if planFingerprint(direction, plan.uploads, plan.deletes) ~= tostring(approve or "") then
 		io.stderr:write("ember: the sync plan changed since it was approved; nothing executed\n")
@@ -1951,16 +2007,44 @@ local function executeUnderLock(direction, src, dst, approve)
 			renderDryRun("pulling", src, dst, plan.uploads, plan.deletes,
 				"would download (new or modified)", "would delete locally")
 		end
-		return refuse(2)
+		return 2
 	end
 	print((direction == "push" and "pushing " or "pulling ") .. src .. " -> " .. dst)
-	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
+	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log "
+		.. quoteArg(src) .. " " .. quoteArg(dst) .. " 2>&1")
+	if not pipe then
+		io.stderr:write("ember: could not start the sync process; nothing synced\n")
+		return 1
+	end
 	local out = pipe:read("a")
 	local code = pipe:close()
-	releaseSyncLock()
 	print(trim(out or ""))
 	return code and 0 or 1
 end
+
+-- The final execution sequence every surface shares: take the lock, re-run
+-- the guards under it, regenerate the plan, verify planning succeeded, and
+-- compare against the approved fingerprint. Only a plan that still matches
+-- executes. The body runs under pcall and the lock is released on every exit
+-- path — guard refusal, planning failure, stale approval, process-creation
+-- failure, sync failure, success — because an unexpected error inside the
+-- lock must not strand it. Returns 0 synced, 1 refused (stderr explains),
+-- 2 plan changed.
+local function executeUnderLock(direction, src, dst, approve)
+	local locked, lockErr = acquireSyncLock()
+	if not locked then
+		io.stderr:write("ember: " .. lockErr .. "\n")
+		return 1
+	end
+	local okCall, rcOrErr = pcall(guardedSyncBody, direction, src, dst, approve)
+	releaseSyncLock()
+	if not okCall then
+		io.stderr:write("ember: sync aborted unexpectedly: " .. tostring(rcOrErr) .. "\n")
+		return 1
+	end
+	return rcOrErr
+end
+
 
 local function cmdCloudPush(opt)
 	opt = opt or {}
@@ -2081,7 +2165,7 @@ local function cmdCloudStatus()
 	end
 	local dst = cloudRemotePath() .. "/"
 	-- -R: lsf is non-recursive by default, and the store is account/app/blobs.
-	local listing = trim(sh("rclone lsf -R --files-only --format sp '" .. dst .. "' 2>/dev/null"))
+	local listing = trim(sh("rclone lsf -R --files-only --format sp " .. quoteArg(dst) .. " 2>/dev/null"))
 	local remoteCount, remoteBytes = 0, 0
 	if listing ~= "" then
 		for line in listing:gmatch("([^\n]+)") do
@@ -2207,7 +2291,7 @@ local function cmdCloudResolve(target, choice)
 
 	local bytes
 	if choice == "local" then
-		bytes = sh("rclone cat '" .. source .. "' 2>/dev/null")
+		bytes = sh("rclone cat " .. quoteArg(source) .. " 2>/dev/null")
 	else
 		bytes = readBinary(source)
 	end
@@ -2909,10 +2993,6 @@ local importSeq = 0
 -- unprotected.
 local SAVE_OP_TIMEOUT = 600
 
-local function quoteArg(value)
-	return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
-end
-
 local function ludusaviBin()
 	return trim(sh("command -v ludusavi 2>/dev/null"))
 end
@@ -3033,42 +3113,71 @@ local function backupTitle(title)
 	return { ok = done, stage = done and "completed" or "backup", text = res.out }
 end
 
+-- What the backup-source check reported, in the wording both surfaces use.
+local function backupCheckSummary(info)
+	if not info.exists then return "no backup directory found for this title" end
+	local s = string.format("%d file(s), %s", info.files, humanSize(info.bytes))
+	if info.empty > 0 then s = s .. string.format(", %d zero-byte", info.empty) end
+	if #info.symlinks > 0 then s = s .. string.format(", %d symlink(s) skipped", #info.symlinks) end
+	return s
+end
+
 -- Filesystem facts about a title's backup tree, no ludusavi semantics: what
 -- is there, how much, and what cannot be read. Unreadable files are an
 -- unambiguous corruption signal — a restore from them writes garbage back
--- into game directories — so they refuse the restore. A missing title
--- directory only warns: the directory name matching the title is an
--- assumption, and ludusavi's own state decides what a restore can use.
+-- into game directories — so they refuse the restore. A failed enumeration
+-- is likewise refused: an uninspectable source is never mistaken for an
+-- empty healthy one. A genuinely missing title directory only warns: the
+-- directory name matching the title is an assumption, and ludusavi's own
+-- state decides what a restore can use.
+--
+-- Enumeration is NUL-delimited with explicit entry types: names may contain
+-- spaces, quotes or even newlines, and newline-splitting misreads them. find
+-- without -L never follows a symlink, so nothing outside the tree is opened;
+-- symlink entries are counted and skipped, regular files are inspected.
 local function inspectBackupTree(dir)
-	local info = { exists = isDir(dir), files = 0, bytes = 0, empty = 0, unreadable = {} }
+	local info = { exists = isDir(dir), files = 0, bytes = 0, empty = 0,
+		unreadable = {}, symlinks = {}, inspected = true }
 	if not info.exists then return info end
-	local stack = { dir }
-	while #stack > 0 do
-		local d = table.remove(stack)
-		for name in sh("ls -1A '" .. d .. "' 2>/dev/null"):gmatch("([^\n]+)") do
-			if name ~= "." and name ~= ".." then
-				local path = d .. "/" .. name
-				if isDir(path) then
-					table.insert(stack, path)
-				else
-					info.files = info.files + 1
-					local f = io.open(path, "rb")
-					if not f then
-						table.insert(info.unreadable, name)
-					else
-						local size = f:seek("end") or 0
-						f:close()
-						info.bytes = info.bytes + size
-						if size == 0 then info.empty = info.empty + 1 end
-					end
-				end
+	local wrapped = sh("find " .. quoteArg(dir) .. " -printf '%y\\0%p\\0' 2>/dev/null; echo FIND-RC:$?")
+	local rcText = wrapped:match("FIND%-RC:(%d+)%s*$")
+	if not rcText or tonumber(rcText) ~= 0 then
+		info.inspected = false
+		return info
+	end
+	local body = wrapped:gsub("FIND%-RC:%d+%s*$", "")
+	local nul = string.char(0)
+	local parts = {}
+	local start = 1
+	while true do
+		local z = body:find(nul, start, true)
+		if not z then break end
+		parts[#parts + 1] = body:sub(start, z - 1)
+		start = z + 1
+	end
+	for i = 1, #parts - 1, 2 do
+		local kind, name = parts[i], parts[i + 1]
+		if kind == "f" then
+			info.files = info.files + 1
+			local f = io.open(name, "rb")
+			if not f then
+				table.insert(info.unreadable, name)
+			else
+				local size = f:seek("end") or 0
+				f:close()
+				info.bytes = info.bytes + size
+				if size == 0 then info.empty = info.empty + 1 end
 			end
+		elseif kind == "l" then
+			table.insert(info.symlinks, name)
 		end
 	end
 	return info
 end
 
+
 local function restoreTitle(title)
+
 	if type(title) ~= "string" or title == "" or #title > 120 or title:find("\n") then
 		return { ok = false, stage = "validating", text = "invalid title" }
 	end
@@ -3077,6 +3186,12 @@ local function restoreTitle(title)
 		return { ok = false, stage = "validating", text = "no backups in the cloud store yet" }
 	end
 	local backup = inspectBackupTree(dest .. "/" .. title)
+	if backup.exists and not backup.inspected then
+		recordOperation("restore", title, "failed", "backup source could not be inspected")
+		return { ok = false, stage = "checking",
+			text = "backup source could not be inspected; refusing to restore "
+				.. "from an unverified source" }
+	end
 	if #backup.unreadable > 0 then
 		local names = {}
 		for i = 1, math.min(#backup.unreadable, 5) do
@@ -3107,15 +3222,7 @@ local function restoreTitle(title)
 	end
 	local done = res.rc == 0
 	local out = res.out
-	local verify
-	if backup.exists then
-		verify = string.format("%d file(s), %s", backup.files, humanSize(backup.bytes))
-		if backup.empty > 0 then
-			verify = verify .. string.format(", %d zero-byte", backup.empty)
-		end
-	else
-		verify = "no backup directory found for this title"
-	end
+	local verify = backupCheckSummary(backup)
 	out = out .. "\n\nbackup source checked: " .. verify
 	local detail
 	if snap.count and snap.count > 0 then
@@ -3198,10 +3305,11 @@ end
 -- Structured plan for the panel review flow: the same guards and the same
 -- sync invocation the CLI uses, returned as data. Path lists are capped so a
 -- huge store cannot bloat the page's queue; counts stay exact.
-local function jsonArray(items, cap)
-	cap = cap or 100
+-- Complete path arrays: the review must show the whole destructive plan,
+-- not a capped subset described as the review.
+local function jsonArray(items)
 	local parts = {}
-	for i = 1, math.min(#items, cap) do
+	for i = 1, #items do
 		parts[#parts + 1] = jsonString(items[i])
 	end
 	return "[" .. table.concat(parts, ",") .. "]"
@@ -3227,11 +3335,10 @@ local function cloudPlanJson(direction)
 	end
 	return string.format(
 		'{"ok":true,"direction":%s,"destructive":%s,"copies":%d,"deletes":%d,'
-		.. '"copyPaths":%s,"copyPathsTruncated":%s,"deletePaths":%s,"deletePathsTruncated":%s,"planId":%s}',
+		.. '"copyPaths":%s,"deletePaths":%s,"planId":%s}',
 		jsonString(direction), #plan.deletes > 0 and "true" or "false",
 		#plan.uploads, #plan.deletes,
-		jsonArray(plan.uploads), #plan.uploads > 100 and "true" or "false",
-		jsonArray(plan.deletes), #plan.deletes > 100 and "true" or "false",
+		jsonArray(plan.uploads), jsonArray(plan.deletes),
 		jsonString(planFingerprint(direction, plan.uploads, plan.deletes)))
 end
 
@@ -3832,6 +3939,12 @@ local function cmdCloudSaveOp(op, ...)
 	end
 	if op == "restore" and title then
 		backupInfo = inspectBackupTree(cloudRoot() .. "/ludusavi/" .. title)
+		if backupInfo.exists and not backupInfo.inspected then
+			recordOperation("restore", title, "failed", "backup source could not be inspected")
+			io.stderr:write("ember: backup source could not be inspected; refusing to ")
+			io.stderr:write("restore from an unverified source\n")
+			return 1
+		end
 		if #backupInfo.unreadable > 0 then
 			recordOperation("restore", title, "failed", "unreadable backup files")
 			io.stderr:write("ember: backup contains unreadable file(s), nothing restored:\n")
@@ -3893,20 +4006,12 @@ local function cmdCloudSaveOp(op, ...)
 	local ok_run = os.execute(cmd)
 	local done = ok_run == true
 	if op == "restore" and title and backupInfo then
-		if backupInfo.exists then
-			print(string.format("backup source checked: %d file(s), %s",
-				backupInfo.files, humanSize(backupInfo.bytes)))
-		else
-			print("backup source checked: no backup directory found for this title")
-		end
+		print("backup source checked: " .. backupCheckSummary(backupInfo))
 	end
 	if title then
 		local detail = restoreDetail or ""
 		if op == "restore" and backupInfo then
-			detail = detail .. " | backup source checked: "
-				.. (backupInfo.exists
-					and string.format("%d file(s), %s", backupInfo.files, humanSize(backupInfo.bytes))
-					or "no backup directory found for this title")
+			detail = detail .. " | backup source checked: " .. backupCheckSummary(backupInfo)
 		end
 		recordOperation(op, title, done and "ok" or "failed",
 			done and detail or ("ludusavi " .. op .. " failed"))

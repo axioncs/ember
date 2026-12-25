@@ -1154,13 +1154,11 @@
 			review.textContent = "";
 			review.style.display = "none";
 		}
-		function pathLines(paths, truncated) {
+		// Complete lists inside the scrollable pre: the review shows the
+		// whole destructive plan, never a capped subset described as complete.
+		function pathLines(paths) {
 			var lines = [];
-			var cap = Math.min(paths.length, 10);
-			for (var i = 0; i < cap; i++) lines.push("  " + paths[i]);
-			if (paths.length > cap || truncated) {
-				lines.push("  ... " + Math.max(paths.length - cap, 0) + (truncated ? "+" : "") + " more");
-			}
+			for (var i = 0; i < paths.length; i++) lines.push("  " + paths[i]);
 			return lines.join("\n");
 		}
 		function renderPlan(p, execFn, previewFn) {
@@ -1173,12 +1171,12 @@
 			lines.push(t("delCount") + ": " + p.deletes);
 			if (p.copies > 0) {
 				lines.push("");
-				lines.push(pathLines(p.copyPaths || [], p.copyPathsTruncated));
+				lines.push(pathLines(p.copyPaths || []));
 			}
 			if (p.deletes > 0) {
 				lines.push("");
 				lines.push(p.direction === "push" ? t("delRemoteWarn") : t("delLocalWarn"));
-				lines.push(pathLines(p.deletePaths || [], p.deletePathsTruncated));
+				lines.push(pathLines(p.deletePaths || []));
 			}
 			var body = el("pre", "ember-pre", "");
 			body.textContent = lines.join("\n");

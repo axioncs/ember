@@ -49,6 +49,13 @@ printf '%s\t10\t1000000000\tsaveA\n%s\t11\t1000000001\tsaveB\n' "$SHA_A" "$SHA_B
 cat > "$stub/rclone" <<'STUB'
 #!/bin/sh
 set -eu
+emit_filler() {
+	n=0
+	while [ "$n" -lt 25 ]; do
+		printf 'NOTICE: filler/path%02d/blob.dat: Skipped copy as --dry-run is set (size %d)\n' "$n" "$((100 + n))"
+		n=$((n + 1))
+	done
+}
 case "$1" in
   lsf)
     if [ "${2:-}" = "--dirs-only" ]; then
@@ -86,6 +93,23 @@ case "$1" in
         destructive)
           printf 'NOTICE: 710463858/504230/blobs/sha-z: Skipped delete as --dry-run is set (size 1)\n'
           printf 'NOTICE:           1 B / 1 B, 100%%, 1 B/s, ETA -\n'
+          ;;
+        longlate)
+          # Over 800 characters of output with the deletion entry near the
+          # very end: planning must see the complete log, not a first chunk.
+          emit_filler
+          printf 'NOTICE: 710463858/504230/blobs/zzz-final-delete: Skipped delete as --dry-run is set (size 7)\n'
+          printf 'NOTICE:           1 B / 1 B, 100%%, 1 B/s, ETA -\n'
+          ;;
+        laterroreof)
+          emit_filler
+          printf 'ERROR : late failure beyond the diagnostic cutoff\n'
+          exit 0
+          ;;
+        critical_eof)
+          emit_filler
+          printf 'CRITICAL: fatal condition at the tail of the log\n' >&2
+          exit 1
           ;;
         *)
           printf 'NOTICE:           0 B / 0 B, -, 0 B/s, ETA -\n'
@@ -184,6 +208,56 @@ check "refusal explains the planning failure" "printf '%s' \"\$out\" | grep -q '
 check "no sync followed the failed revalidation" "test ! -f '$work/markers'"
 check "lock released after the failed revalidation" "test ! -f '$lock'"
 
+# ============ Long outputs: nothing past the diagnostic cutoff is lost ======
+# The planning output exceeds 800 characters with the decisive entry near the
+# end. Parsing, error detection and the fingerprint must see all of it.
+
+# L1. A successful long dry-run keeps its late deletion entry.
+rm -f "$work/markers" "$lock"
+out=$(EMBER_STUB_PLAN_MODE=longlate lua "$cli" cloud push --dry-run </dev/null 2>&1) && code=0 || code=$?
+check "long dry-run succeeds" "test $code -eq 0"
+check "late deletion counted" "printf '%s' \"\$out\" | grep -q 'would delete from remote: 1'"
+check "late deletion path listed" "printf '%s' \"\$out\" | grep -q 'zzz-final-delete'"
+check "no sync ran for a preview" "test ! -f '$work/markers'"
+
+# L2. --yes shows the complete list and executes on it.
+rm -f "$work/markers" "$lock"
+out=$(EMBER_STUB_PLAN_MODE=longlate lua "$cli" cloud push --yes </dev/null 2>&1) && code=0 || code=$?
+check "long destructive push exits zero" "test $code -eq 0"
+check "confirmation showed the late deletion" "printf '%s' \"\$out\" | grep -q 'zzz-final-delete'"
+check "the long plan executed" "test -f '$work/markers'"
+
+# L3. The pull direction sees the same completeness.
+rm -f "$work/markers"
+out=$(EMBER_STUB_PLAN_MODE=longlate lua "$cli" cloud pull --dry-run </dev/null 2>&1) && code=0 || code=$?
+check "pull long dry-run succeeds" "test $code -eq 0"
+check "pull late deletion listed" "printf '%s' \"\$out\" | grep -q 'zzz-final-delete'"
+
+# L4/L5. Error markers beyond the cutoff fail planning in both directions;
+# --yes cannot bypass them.
+rm -f "$work/markers"
+out=$(EMBER_STUB_PLAN_MODE=laterroreof lua "$cli" cloud push --dry-run </dev/null 2>&1) && code=0 || code=$?
+check "late ERROR fails push planning" "test $code -ne 0"
+check "late ERROR is reported" "printf '%s' \"\$out\" | grep -q 'reported errors'"
+out=$(EMBER_STUB_PLAN_MODE=laterroreof lua "$cli" cloud push --yes </dev/null 2>&1) && code=0 || code=$?
+check "--yes cannot bypass a late ERROR" "test $code -ne 0"
+check "still no sync" "test ! -f '$work/markers'"
+out=$(EMBER_STUB_PLAN_MODE=critical_eof lua "$cli" cloud pull --dry-run </dev/null 2>&1) && code=0 || code=$?
+check "tail CRITICAL fails pull planning" "test $code -ne 0"
+check "CRITICAL names the exit failure" "printf '%s' \"\$out\" | grep -q 'sync planning failed'"
+check "no pull sync either" "test ! -f '$work/markers'"
+
+# L6. The panel preview carries the complete list, and execution approves on
+# the same complete fingerprint.
+rm -f "$work/markers" "$lock"
+out=$(EMBER_STUB_PLAN_MODE=longlate EMBER_CLI_LIBRARY_ONLY=1 lua "$work/probe.lua" preview cloud.pushPreview </dev/null 2>&1) || true
+check "preview JSON carries the late deletion" "printf '%s' \"\$out\" | grep -q 'zzz-final-delete'"
+check "preview JSON delete count exact" "printf '%s' \"\$out\" | grep -q '\"deletes\":1'"
+rm -f "$work/markers" "$lock"
+out=$(EMBER_STUB_PLAN_MODE=longlate EMBER_CLI_LIBRARY_ONLY=1 lua "$work/probe.lua" race push "" </dev/null 2>&1) || true
+check "execution approves on the complete plan" "printf '%s' \"\$out\" | grep -q '\"ok\":true'"
+check "complete plan synced" "test -f '$work/markers'"
+
 # ==================== Part B: guards revalidate under the lock ================
 # Real rclone, local-backend scratch remote. Each scenario approves a preview,
 # mutates the remote (or the local change number), then executes: the guards
@@ -226,6 +300,17 @@ check "divergence race preview itself succeeds" "printf '%s' \"\$out\" | grep -q
 check "under-lock guards catch the divergence" "printf '%s' \"\$out\" | grep -qi 'diverge'"
 check "lock released after the divergence refusal" "test ! -f '$lock'"
 printf '%s\t9\t999999999\tsaveC\n' "$SHA_C" > "$remoteapp/manifest"
+
+# G4. Apostrophes in the remote folder name: paths are quoted safely, not
+# wrapped naively; the sync lands where the configuration says.
+afolder="o'clock-store"
+mkdir -p "$work/remote/$afolder/710463858/504230/blobs"
+printf '7' > "$work/remote/$afolder/710463858/504230/cn"
+printf '%s\t9\t999999999\tsaveZ\n' "$SHA_C" > "$work/remote/$afolder/710463858/504230/manifest"
+out=$(EMBER_CLOUD_FOLDER="$afolder" lua "$cli" cloud push --yes </dev/null 2>&1) && ac=0 || ac=$?
+check "apostrophe folder syncs" "test $ac -eq 0"
+check "blob landed under the apostrophe folder" "test -f \"$work/remote/$afolder/710463858/504230/blobs/sha-a\""
+check "no stale lock after the apostrophe sync" "test ! -e '$lock'"
 
 # --- Static consistency: planning and execution share the exclusions ---------
 excl=$(grep -c "exclude /operations.log" "$repo/packages/cli/ember.lua")

@@ -179,6 +179,50 @@ check "corrupt refusal is recorded" "grep -q 'restore.*failed' '$oplog'"
 chmod 644 "$store/ludusavi/Some Game/save2.dat" 2>/dev/null || true
 rm -f "$store/ludusavi/Some Game/save1.dat" "$store/ludusavi/Some Game/save2.dat"
 
+# 10. Pathological names and unsafe inspection: apostrophes in titles and
+# directories, a newline inside a filename, a symlink leaving the tree, and
+# an enumeration that cannot complete. Inspection must stay accurate or fail
+# closed — never guess.
+lua_abs=$(command -v lua)
+
+mkdir -p "$store/ludusavi/O'Brien Game"
+printf 'apostrophe-save' > "$store/ludusavi/O'Brien Game/save.dat"
+rm -f "$work/restored" "$work/calls.log"
+out10=$(lua "$cli" cloud restore "O'Brien Game" 2>&1) && a_code=0 || a_code=$?
+check "apostrophe-title restore exits zero" "test $a_code -eq 0"
+check "apostrophe-title backup inspected" "printf '%s' \"\$out10\" | grep -q 'backup source checked: 1 file(s)'"
+check "ludusavi received the exact title" "grep -q 'restore.*O.Brien Game' '$work/calls.log'"
+
+mkdir -p "$store/ludusavi/NL Game"
+badname=$(printf 'bad\nname.dat')
+printf x > "$store/ludusavi/NL Game/plain.dat"
+printf y > "$store/ludusavi/NL Game/$badname"
+rm -f "$work/restored"
+out10b=$(lua "$cli" cloud restore "NL Game" 2>&1) && b_code=0 || b_code=$?
+check "newline filename restores cleanly" "test $b_code -eq 0"
+check "newline filename counted once" "printf '%s' \"\$out10b\" | grep -q 'backup source checked: 2 file(s)'"
+
+mkdir -p "$store/ludusavi/Sym Title"
+printf z > "$store/ludusavi/Sym Title/real.dat"
+ln -s /etc/passwd "$store/ludusavi/Sym Title/outside-link"
+rm -f "$work/restored"
+out10c=$(lua "$cli" cloud restore "Sym Title" 2>&1) && c_code=0 || c_code=$?
+check "external symlink does not block the restore" "test $c_code -eq 0"
+check "external symlink counted as skipped" "printf '%s' \"\$out10c\" | grep -q '1 symlink(s) skipped'"
+check "symlink target not counted as a file" "! printf '%s' \"\$out10c\" | grep -q '2 file(s)'"
+
+# An enumeration that cannot run refuses the restore instead of treating the
+# missing evidence as an empty, healthy backup. Only find is absent from PATH.
+minbin="$work/minbin"
+mkdir -p "$minbin"
+ln -s "$(command -v sh)" "$minbin/sh"
+rm -f "$work/restored"
+out10d=$(env PATH="$work/bin:$minbin" "$lua_abs" "$cli" cloud restore "Some Game" 2>&1) && d_code=0 || d_code=$?
+check "failed enumeration refuses the restore" "test $d_code -ne 0"
+check "refusal explains the uninspectable source" "printf '%s' \"\$out10d\" | grep -q 'could not be inspected'"
+check "no restore ran after failed enumeration" "test ! -f '$work/restored'"
+check "failed enumeration recorded" "grep -q 'restore.*Some Game.*failed' '$oplog'"
+
 if [ "$failures" -gt 0 ]; then
   printf '%d test(s) failed\n' "$failures"
   exit 1
