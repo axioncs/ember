@@ -215,6 +215,10 @@
           buildPhase = "make test-cloudstore-put";
           installPhase = "mkdir -p $out && touch $out/passed";
         };
+        # The stplug-in import domain is gated here by the core's fakeappid
+        # wiring test (standalone: no openssl/curl/zlib headers, so it builds
+        # with just gcc+gnumake). The behavioral presence test runs in the core
+        # suite and CI. There is no standalone `test-stplugin` target.
         stplugin = pkgs.stdenv.mkDerivation {
           pname = "ember-test-stplugin";
           version = "0.10.0";
@@ -223,7 +227,7 @@
             pkgs.gnumake
             pkgs.gcc
           ];
-          buildPhase = "make test-stplugin";
+          buildPhase = "make test-fakeappid-wiring";
           installPhase = "mkdir -p $out && touch $out/passed";
         };
       });
