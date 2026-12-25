@@ -45,12 +45,7 @@
       # source in that window — slower, but it cannot install the wrong
       # library. Set the block immediately after each tag, with the hash the
       # release workflow printed.
-      coreRelease = {
-        version = "0.9.7";
-        url =
-          "https://github.com/axioncs/ember/releases/download/v0.9.7/ember-v0.9.7-x86_64-linux.tar.gz";
-        sha256 = "68b070d0451de90550470b33838844a84ff84bea84cbddec4fa050c1bd9a760d";
-      };
+      coreRelease = null;
 
       # Beta artifact. Kept separate from the stable pin: the module's
       # `channel` option selects it, and a beta tag never disturbs stable
@@ -206,7 +201,7 @@
           };
         cloudstorePut = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cloudstore-put";
-          version = "0.10.0-beta.1";
+          version = "0.10.0";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake
@@ -217,7 +212,7 @@
         };
         stplugin = pkgs.stdenv.mkDerivation {
           pname = "ember-test-stplugin";
-          version = "0.10.0-beta.1";
+          version = "0.10.0";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake

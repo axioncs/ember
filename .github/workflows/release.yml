@@ -27,20 +27,25 @@ jobs:
 
       # The core lives in its own repo. A tag carries the release's purpose in
       # its name, so the two tags move together: v0.8.0-test in ember is built
-      # against v0.8.0-test in ember-core. Fall back to the branch when that
-      # tag does not exist, and fail loudly rather than shipping another tag's
-      # library.
+      # against v0.8.0-test in ember-core. Beta tags may fall back to the
+      # branch with a loud warning; a STABLE release must build from an exact
+      # matching core tag and fails otherwise — never the moving branch.
       - name: resolve the core ref
         id: core
         run: |
           set -eu
           ref="${GITHUB_REF_NAME}"
+          is_beta=false
+          case "$ref" in *-beta*) is_beta=true ;; esac
           if git ls-remote --tags --exit-code \
                https://github.com/axioncs/ember-core "refs/tags/${ref}" >/dev/null 2>&1; then
             echo "core_ref=${ref}" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "$is_beta" = true ]; then
             echo "::warning::ember-core has no tag ${ref}; building the ember branch"
             echo "core_ref=ember" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::ember-core has no tag ${ref}; a stable release builds only from an exact matching core tag"
+            exit 1
           fi
 
       - name: build and package
@@ -67,10 +72,26 @@ jobs:
           else
             actual="$(sha256sum "$artifact" | cut -d' ' -f1)"
           fi
-          pinned="$(sed -n 's/.*sha256 = "\([a-f0-9]\{64\}\)".*/\1/p' flake.nix | head -1)"
+          # Extract ONLY the stable coreRelease pin. A bare "first sha256 in
+          # the file" search picks the beta pin whenever the stable one is
+          # null — the documented state between tagging and pinning — and
+          # compares a stable artifact against a beta hash.
+          pinned="$(python3 - <<'PY'
+          import re, sys
+          text = open("flake.nix").read()
+          m = re.search(r'\bcoreRelease\s*=\s*(\{.*?\}|null)\s*;', text, re.S)
+          if not m or m.group(1).strip() == "null":
+              print("")
+              sys.exit(0)
+          h = re.search(r'sha256\s*=\s*"([a-f0-9]{64})"', m.group(1))
+          print(h.group(1) if h else "")
+          PY
+          )"
           echo "actual: $actual"
-          echo "pinned: $pinned"
-          if [ -n "$pinned" ] && [ "$actual" != "$pinned" ]; then
+          echo "pinned: ${pinned:-<none>}"
+          if [ -z "$pinned" ]; then
+            echo "::warning::no stable coreRelease pin in flake.nix; verifying the sidecar only"
+          elif [ "$actual" != "$pinned" ]; then
             echo "::error::the artifact hash changed; update flake.nix and re-tag"
             exit 1
           fi

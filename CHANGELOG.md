@@ -1,156 +1,96 @@
 # Changelog
 
-## Unreleased
+## v0.10.0
 
-### Destructive sync protection
-
-- **Fail-closed sync planning.** A sync whose dry-run planning command fails
-  (nonzero exit, or error/critical lines in its output) aborts instead of
-  reading the missing output as an empty plan. An unknown plan is never a
-  safe plan: `--dry-run`, normal push/pull, both panel preview endpoints and
-  both panel execute endpoints refuse, explain why, and run no real sync —
-  and `--yes` cannot bypass a planning failure. Previously the planning
-  helper discarded rclone's exit status, so a failed remote could look
-  exactly like a tree with nothing to delete.
-- **Guards revalidate under the lock.** Every execution now follows one
-  sequence: take the sync lock, re-run the safety guards under it, regenerate
-  the plan, verify planning succeeded, compare against the approved
-  fingerprint, and only then sync. A guard that passed before the lock means
-  nothing once another operation can hold the store. Every exit path — guard
-  refusal, planning failure, stale fingerprint, sync failure, success —
-  releases the lock. Initial previews stay read-only and unlocked.
-- A sync that would delete files now requires explicit approval on every
-  surface. The CLI shows the full preview — what would upload or download
-  and exactly which files would be deleted on the far side — then asks for
-  confirmation at an interactive terminal; non-interactive runs refuse
-  unless `--yes` opts in explicitly. Non-destructive syncs run as before,
-  with no added friction, and `--dry-run` is unchanged.
-- The panel's Push/Pull buttons follow review → confirm → execute: a
-  structured plan (direction, counts, affected paths, destructive flag) is
-  rendered for review; only when files will be deleted does a danger-styled
-  confirmation appear, explaining the consequence before the button.
-  English and Portuguese labels included.
-- Stale approvals never execute: before running, the operation re-runs its
-  guards under the sync lock, regenerates the plan from the same dry-run
-  invocation shape, and compares it against the approved fingerprint. A
-  changed plan is refused and re-presented for review — the CLI prints the
-  updated preview, the panel re-renders the review. The lock is released on
-  success, refusal, cancellation and interruption alike.
-- The raw panel commands (`cloud.push`, `cloud.pull`) keep working but
-  refuse destructive syncs without approval; previews and approvals flow
-  through the structured endpoints instead. All existing safety mechanisms —
-  foreign-account refusal, change-number regression, divergence checks, the
-  lock and its stale takeover, the operations.log exclusion — run ahead of
-  any confirmation and apply to previews too.
-- Terminology correction from the previous entry: the restore check reports
-  `backup source checked: N file(s), SIZE`. The old `verified:` wording could
-  imply restored game files had been verified; ember inspects the backup
-  source only and says exactly that.
+The reliability and safety release. Save management became auditable and
+recoverable, cloud sync became previewable and approval-gated, the sync lock
+became genuinely exclusive, and ember's claims about what it did are backed by
+checks instead of hope.
 
 ### Save management
 
-- **Post-restore verification.** Before restoring, a title's backup tree is
-  inspected: file count, total bytes, zero-byte files, and anything that
-  cannot be read. An unreadable file is an unambiguous corruption signal —
-  restoring from it would write garbage back into game directories — so it
-  refuses the restore before the snapshot or ludusavi runs, names the files,
-  and points at the re-backup command. A missing title directory only warns:
-  the directory name matching the title is an assumption, and ludusavi's own
-  state decides what a restore can use. Every successful restore reports and
-  records `backup source checked: N file(s), SIZE` in its output and history
-  entry.
-
-## v0.10.0-beta.2
-
-### Save management
-
-- The CLI and the panel now share one save-operation layer: a single ludusavi
-  invocation shape, one snapshot decision, one restore sequence. The
-  pre-restore snapshot protection introduced for the panel in v0.10.0-beta.1
-  previously existed only there — `ember cloud restore <Title>` restored
-  without snapshotting the current saves. Both surfaces now snapshot into
-  `<store>/ludusavi-pre-restore/<Title>` first, and a snapshot that fails
-  while saves exist aborts the restore on both.
-- An interactive `ember cloud restore` (no title named) takes no snapshot —
-  there is no title to snapshot — and now says so instead of implying
-  coverage.
-- Save operations report the stage at which they failed: `validating`,
-  `snapshot`, `backup`, `restore` or `completed`.
-- **Operation history.** Every named backup and restore — CLI and panel
-  paths alike — appends to `<store>/operations.log`: UTC timestamp,
-  operation, title, outcome, and a detail (a restore's names its snapshot
-  path, so undo is one `--path` away). `ember cloud history [n]` prints the
-  newest operations first; the panel's Saves tab carries a History button.
-  The log is excluded from sync: mirroring one append-only file between
-  machines would last-write-wins each other's history, and a machine's own
-  operations are local truth. The log keeps its newest 1000 records; past
-  the cap it is rewritten with only those, which also drops any malformed
-  lines. A history limit below 1 is clamped, not silently empty.
+- The CLI and the panel share one save-operation layer: a single ludusavi
+  invocation shape, one snapshot decision, one restore sequence. A titled
+  restore snapshots the current saves into `<store>/ludusavi-pre-restore/<Title>`
+  first on both surfaces; a snapshot that fails while saves exist aborts the
+  restore. An interactive restore (no title named) takes no snapshot — there
+  is nothing to attribute — and says so instead of implying coverage.
+- **Backup-source inspection.** Before restoring, the title's backup tree is
+  enumerated NUL-delimited: file count, total bytes, zero-byte files, symlinks
+  (never followed; counted skipped) and anything unreadable. An unreadable
+  file or a failed enumeration refuses the restore — an uninspectable source
+  is never mistaken for an empty healthy one. A genuinely missing title
+  directory only warns: the directory name matching the title is an
+  assumption, and ludusavi's own state decides what a restore can use. Every
+  successful restore reports and records `backup source checked: N file(s),
+  SIZE`. Ember inspects the backup *source*; it does not verify game files
+  after ludusavi writes them back, and the wording says exactly that.
+- **Operation history.** Every named backup and restore — CLI and panel paths
+  alike — appends to `<store>/operations.log`: UTC timestamp, operation,
+  title, outcome, and a detail (a restore's names its snapshot path, so undo
+  is one `--path` away). `ember cloud history [n]` prints the newest
+  operations first; the panel's Saves tab carries a History button. The log
+  keeps its newest 1000 records (past the cap the rewrite also drops
+  malformed lines), is excluded from sync, and clamps limits below 1 instead
+  of printing nothing.
 - **Batch backup.** `ember cloud backup --all` backs up every title the save
-  scan detects, one captured ludusavi run per title. A failing title does
-  not abort the rest: the run reports `N backed up, M failed`, exits
-  non-zero when anything failed, and each title is recorded individually in
-  the history log.
-
-### Panel and CLI consistency
-
-- Cloud operations driven from the panel (`cloud push`, `cloud pull`,
-  `cloud conflicts`, `cloud gc`, `logs save`) now report the CLI's actual
-  exit status. They previously wrapped the CLI output and always answered
-  success, so a failed sync or a refused push rendered as if it had worked.
-- Failed cloud operations render with the failure style in both the Saves
-  tab and the Cloud tab.
-
-### Cloud sync
-
-- `ember cloud push --dry-run` and `ember cloud pull --dry-run` preview a
-  sync before it happens: what would upload or download (new or modified),
-  what would be deleted on the far side, and an explicit nothing-was-changed
-  confirmation. The panel's Saves tab carries a Preview button running the
-  push preview. The safety guards (foreign accounts, change-number
-  regression, divergence) apply to dry runs too, so a preview cannot be used
-  to slip past a refusal.
-- One sync at a time: push and pull take a lock outside the synced tree. A
-  second sync while one runs is refused by name; a lock whose writer is gone
-  (an interrupted sync) is stale and taken over on the next run. The lock is
-  released when the sync finishes, so sequential and panel-triggered syncs are
-  unaffected.
-- Fix: the remote change-number guard read the app's directory instead of its
-  `cn` file, so the remote change number always resolved to 0 — the push
-  side never refused a newer remote, and the pull side refused every pull
-  from a machine with any saves. Both directions are fixture-covered now,
-  proven red against the pre-fix code.
-
-### Tests
-
-- New `tools/test_save_restore.sh`: an end-to-end fixture with a stub
-  ludusavi covering the snapshot gate — a failed snapshot aborts the restore,
-  a clean snapshot proceeds and lands in the sibling tree, zero detected
-  saves proceeds. Proven red against the pre-fix tree.
-- `tools/test_panel.lua` is now self-contained: it seeds the minimal
-  config.yaml the panel manages (a scratch HOME has none), and refuses to
-  run under `EMBER_CLOUD*` overrides, which would beat the fixture's config
-  and point the cloud checks at the host's real remote.
-- `nix flake check` now runs the CLI fixtures (`cliFixtures`): the UI
-  parsers, the panel host commands, and the save-restore safety path, all
-  against the real `ember.lua` in the sandbox.
-
-## v0.10.0-beta.1
-
-### Saves tab
-
-- Per-title **Restore**, behind an inline confirmation. Before restoring, the
-  host snapshots the current saves into `<store>/ludusavi-pre-restore/<Title>`
-  — a sibling of the backup store, because ludusavi folds repeated backups of
-  a title into one entry, and snapshotting into the store would destroy the
-  very backup the restore applies. A snapshot that fails for a real reason
-  aborts the restore; zero detected saves proceeds, since there is nothing to
-  protect either way.
-- `cloud status` now excludes every `ludusavi*` tree from both sides of the
+  scan detects, one captured ludusavi run per title. A failing title does not
+  abort the rest: the run reports `N backed up, M failed`, exits non-zero when
+  anything failed, and each title is recorded individually in the history log.
+- `cloud status` excludes every `ludusavi*` tree from both sides of the
   local-vs-remote comparison, so pre-restore snapshots stay invisible to save
   accounting exactly like backups do.
 
-## v0.10.0-beta
+### Cloud sync
+
+- `ember cloud push --dry-run` and `ember cloud pull --dry-run` preview a sync
+  before it happens: what would upload or download (new or modified), exactly
+  which files would be deleted on the far side, and an explicit
+  nothing-was-changed confirmation. Previews are read-only and unlocked. The
+  panel's Saves tab carries a Preview button. The safety guards (foreign
+  accounts, change-number regression, divergence) apply to dry runs too.
+- **Destructive syncs require explicit approval.** The CLI shows the complete
+  deletion list — every path, no silent "... and N more" — then asks for
+  confirmation at an interactive terminal; non-interactive runs refuse unless
+  `--yes` opts in explicitly. Non-destructive syncs run unattended as before,
+  with no added friction. The panel follows review -> confirm -> execute: a
+  structured plan (direction, counts, affected paths, destructive flag) is
+  rendered in full, and a danger-styled confirmation appears only when files
+  will be deleted, explaining the consequence before the button. English and
+  Portuguese labels included.
+- **A stale approval never executes.** Before running, the operation re-runs
+  its guards under the sync lock, regenerates the plan from the same dry-run
+  invocation shape, verifies planning succeeded, and compares the fresh plan
+  against the approved fingerprint. A changed plan is refused and
+  re-presented for review — the CLI prints the updated preview, the panel
+  re-renders the review. Planning itself fails closed: a nonzero rclone exit
+  or any ERROR/CRITICAL marker aborts planning instead of reading missing
+  output as an empty plan, and `--yes` cannot bypass a planning failure.
+- **The sync lock is genuinely exclusive.** Acquisition is an atomic mkdir
+  with a unique owner token verified after writing; two racing processes can
+  never both enter. A dead owner's lock is recovered by renaming it aside
+  before recreating, so concurrent recoveries cannot both proceed either;
+  release removes the lock only while the holder's own token is still inside.
+  Plain-file locks left by earlier versions are migrated or refused like any
+  other holder. Every exit path — guard refusal, planning failure, stale
+  fingerprint, process-creation failure, sync failure, success — releases the
+  lock. Two real-process contention fixtures prove exactly one enters.
+- **Automatic cloud sync carries its own authorization.** The generated
+  systemd timers (NixOS `programs.ember.cloudSync`, the installer's user
+  units) run `ember cloud push --yes`: a timer has no terminal to confirm
+  at, and enabling it already authorizes sync to make the remote match this
+  machine — including deleting remote files that no longer exist locally.
+  Both stay off by default; manual syncs keep their confirmation.
+- Fix: the remote change-number guard read the app's directory instead of its
+  `cn` file, so the remote change number always resolved to 0 — the push side
+  never refused a newer remote, and the pull side refused every pull from a
+  machine with any saves. Both directions are fixture-covered.
+- The raw panel commands (`cloud.push`, `cloud.pull`) keep working but refuse
+  destructive syncs without approval; previews and approvals flow through the
+  structured endpoints instead. All safety mechanisms run ahead of any
+  confirmation and apply to previews too.
+- Sync excludes `/operations.log`; preview and execution share one rclone
+  invocation shape, so what was reviewed is what runs.
 
 ### Doctor
 
@@ -180,7 +120,7 @@
 - The NixOS pointers in `update` and `uninstall` no longer assume a `~/nixos`
   checkout: they say what to change, not where it lives.
 
-### Cloud saves
+### Saves in the panel and CLI
 
 - `ember cloud backup [name]` and `ember cloud restore [name]` shell out to
   ludusavi for save discovery across Steam, Lutris, Heroic and non-Steam
@@ -189,17 +129,46 @@
   Backups land in `~/.config/ember/cloud/ludusavi`, so `cloud push`/`pull`
   carry them like any other save data; an explicit `--path` overrides.
 - The control panel gains a **Saves** tab: detected titles with real names and
-  sizes (ludusavi's manifest database, not app ids), a Backup button per
-  title, and Push / Pull / Status beside it. Restore is not in this iteration.
-  Scans are previews (`ludusavi backup --preview`) and write nothing.
-- `cloud status` no longer counts the ludusavi backup subtree as save apps, on
-  either side of the local-vs-remote comparison.
+  sizes (ludusavi's manifest database, not app ids), per-title Backup and
+  Restore buttons behind confirmations, plus Preview, History, Push / Pull /
+  Status. Scans are previews (`ludusavi backup --preview`) and write nothing.
+- Cloud operations driven from the panel (`cloud push`, `cloud pull`,
+  `cloud conflicts`, `cloud gc`, `logs save`) report the CLI's actual exit
+  status; they previously wrapped the output and always answered success.
+  Failed operations render with the failure style in both tabs.
+- Save operations report the stage at which they failed: `validating`,
+  `checking`, `snapshot`, `backup`, `restore` or `completed`.
 
 ### Security
 
-- `config.yaml` (app tokens, CD keys) and its directory are written owner-only
-  now: the core tightens all three write paths, and the installer chmods after
-  editing.
+- `config.yaml` (app tokens, CD keys) and its directory are written owner-only,
+  and the guarantee is now enforced and tested: every permission change's
+  result is checked instead of discarded; a write path that cannot tighten its
+  temporary file removes it and fails rather than publishing leaky
+  permissions; a newly created config that cannot be restricted is removed and
+  reported rather than silently succeeding; legacy world-readable configs are
+  tightened on load, with a logged notification when tightening fails. Under a
+  permissive umask the config directory is 0700 and config.yaml 0600 —
+  fixture-proven, including the failure paths.
+
+### Tests and release
+
+- Fixture suites in `nix flake check` and CI: UI parsers, panel host commands,
+  save/restore safety (stub ludusavi), dry-run previews (real rclone against a
+  local-backend scratch remote), sync locking including two-process contention,
+  destructive-sync confirmation, cloud conflicts, and planning failures —
+  including over-800-character outputs whose decisive entries sit past the old
+  diagnostic cutoff, proven red against the pre-fix code. A dedicated check
+  evaluates the NixOS module twice and asserts the generated unit's ExecStart
+  and opt-in behaviour. Installer functional tests and the unit-library tests
+  run in CI against the shipped scripts.
+- Version metadata corrected: the CLI package and the core package fallback
+  report 0.10.0, and test derivations agree.
+- Release integrity: stable releases must build from an exact matching
+  ember-core tag — never the moving branch — and the workflow extracts the
+  stable artifact pin from the `coreRelease` block only; a null stable pin
+  means "not pinned yet", never the beta hash. The released artifact's SHA-256
+  is verified against its sidecar before the flake pin lands.
 
 ## v0.9.7
 

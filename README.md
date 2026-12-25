@@ -132,17 +132,35 @@ ember cloud restore "Celeste"    # put a backup back
 Backups land in `~/.config/ember/cloud/ludusavi`, inside the same store
 `push`/`pull` sync, so they follow you between machines too. The control
 panel has a **Saves** tab that lists detected titles with their sizes,
-backs one up with a click, and restores it behind a confirmation — the
-current saves are snapshotted to `ludusavi-pre-restore` first, so a
-restore is always reversible.
+backs one up with a click, and restores it behind a confirmation. Before a
+titled restore runs, ember snapshots your current saves to
+`ludusavi-pre-restore/<Title>` and inspects the backup tree it will read
+from; a failed snapshot or inspection aborts the restore instead of
+overwriting anything. When saves were detected and snapshotted, the previous
+state is one `--path` away, and `ember cloud history` lists the operations
+that got you there — the guarantee is exactly that, no more.
 
 `push` makes the remote match your machine, so a save you delete locally is
 deleted remotely too. `pull` does the reverse. If two machines edited the same
 save independently, whichever synced last wins.
 
-Nothing uploads on its own — you run the command. If the target folder already
-holds saves for a different Steam account, `push` refuses rather than deleting
-them, because `sync` cannot tell those apart from stale copies of yours.
+Because sync deletes, any push or pull that would delete files stops for
+explicit confirmation: the CLI prints the complete deletion list and asks at
+the terminal (`--yes` opts in explicitly for scripts), and non-interactive
+runs refuse without it. `--dry-run` prints the same review without touching
+anything. Syncs that would delete nothing run unattended.
+
+Nothing uploads on its own unless you enable the automatic timer (below). If
+the target folder already holds saves for a different Steam account, `push`
+refuses rather than deleting them, because `sync` cannot tell those apart from
+stale copies of yours.
+
+The one automatic path is opt-in: `programs.ember.cloudSync = true` on NixOS,
+or enabling the installer's `ember-cloud-push.timer`. The timer runs
+`ember cloud push --yes` — a schedule has no terminal to confirm at, and
+enabling it authorizes sync to make the remote match this machine on a
+schedule, including deleting remote files that no longer exist locally. It
+stays off by default; manual syncs keep their confirmation either way.
 
 ### Turn it off
 
@@ -186,7 +204,10 @@ programs.ember.cefDebug = false;    # NixOS
 | `ember cloud pull` | Download saves |
 | `ember cloud status` | Local vs remote saves |
 | `ember cloud backup [name]` | Back up a title's saves via ludusavi |
+| `ember cloud backup --all` | Back up every detected title |
 | `ember cloud restore [name]` | Restore a title's saves via ludusavi |
+| `ember cloud history [n]` | Recent backup/restore operations |
+| `ember cloud push --dry-run` | Preview a sync; `--yes` approves deletes for scripts |
 | `ember doctor` | Check everything; run this first when something's wrong |
 | `ember update` | Update ember |
 | `ember ui status` | Store-page badge connection |
