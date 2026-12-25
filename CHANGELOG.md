@@ -4,6 +4,21 @@
 
 ### Destructive sync protection
 
+- **Fail-closed sync planning.** A sync whose dry-run planning command fails
+  (nonzero exit, or error/critical lines in its output) aborts instead of
+  reading the missing output as an empty plan. An unknown plan is never a
+  safe plan: `--dry-run`, normal push/pull, both panel preview endpoints and
+  both panel execute endpoints refuse, explain why, and run no real sync —
+  and `--yes` cannot bypass a planning failure. Previously the planning
+  helper discarded rclone's exit status, so a failed remote could look
+  exactly like a tree with nothing to delete.
+- **Guards revalidate under the lock.** Every execution now follows one
+  sequence: take the sync lock, re-run the safety guards under it, regenerate
+  the plan, verify planning succeeded, compare against the approved
+  fingerprint, and only then sync. A guard that passed before the lock means
+  nothing once another operation can hold the store. Every exit path — guard
+  refusal, planning failure, stale fingerprint, sync failure, success —
+  releases the lock. Initial previews stay read-only and unlocked.
 - A sync that would delete files now requires explicit approval on every
   surface. The CLI shows the full preview — what would upload or download
   and exactly which files would be deleted on the far side — then asks for

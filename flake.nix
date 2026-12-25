@@ -146,6 +146,7 @@
             TMPDIR=$(mktemp -d) sh tools/test_sync_lock.sh
             TMPDIR=$(mktemp -d) sh tools/test_cloud_confirm.sh
             TMPDIR=$(mktemp -d) sh tools/test_cloud_conflicts.sh
+            TMPDIR=$(mktemp -d) sh tools/test_cloud_planfail.sh
             runHook postBuild
           '';
           installPhase = "mkdir -p $out && touch $out/passed";

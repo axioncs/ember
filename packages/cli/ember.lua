@@ -1859,9 +1859,27 @@ end
 -- sync uses (same excludes), parsed into sorted upload/download and delete
 -- lists. Preview and revalidation both go through here, so what was reviewed
 -- and what is compared are computed identically.
+--
+-- Planning captures the dry-run's exit status and fails closed: sh() alone
+-- discards it, and a failed dry-run then looks exactly like an empty plan —
+-- and an empty plan needs no confirmation. A nonzero exit or any
+-- ERROR/CRITICAL line aborts planning instead. An unknown plan is never a
+-- safe plan; only a clean rc 0 with no error lines yields a plan, empty or
+-- not. Returns plan, or nil plus the reason.
 local function syncPlan(src, dst)
-	local out = trim(sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' --exclude /operations.log '"
-		.. src .. "' '" .. dst .. "' 2>&1"))
+	local wrapped = sh("rclone sync --dry-run --stats-one-line --exclude '.ember/**' --exclude /operations.log '"
+		.. src .. "' '" .. dst .. "' 2>&1; echo EMBER-EXIT:$?")
+	local out = (wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")):gsub("%s+$", "")
+	local rcText = wrapped:match("EMBER%-EXIT:(%d+)%s*$")
+	if #out > 800 then out = out:sub(1, 800) end
+	if not rcText or tonumber(rcText) ~= 0 then
+		return nil, "sync planning failed (rclone exit " .. (rcText or "?") .. ")"
+			.. (out ~= "" and (": " .. out) or "")
+	end
+	if out:find("ERROR :", 1, true) or out:find("CRITICAL:", 1, true) then
+		return nil, "sync planning reported errors"
+			.. (out ~= "" and (": " .. out) or "")
+	end
 	local uploads, deletes = parseDryRun(out)
 	table.sort(uploads)
 	table.sort(deletes)
@@ -1896,36 +1914,46 @@ local function confirmDestructive(label, src, dst, plan, opt, uploadName, delete
 	return true
 end
 
-local function cmdCloudPush(opt)
-	opt = opt or {}
-	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
-	if not cloudPushGuards(dst) then return 1 end
-	if opt.dryRun then
-		local plan = syncPlan(src, dst)
-		renderDryRun("pushing", src, dst, plan.uploads, plan.deletes,
-			"would upload (new or modified)", "would delete from remote")
-		return 0
-	end
-	local plan = syncPlan(src, dst)
-	if #plan.deletes > 0 and not confirmDestructive("pushing", src, dst, plan, opt,
-			"would upload (new or modified)", "would delete from remote") then
-		return 1
-	end
-	local approved = planFingerprint("push", plan.uploads, plan.deletes)
+-- The final execution sequence every surface shares: take the lock, re-run
+-- the guards under it, regenerate the plan, verify planning succeeded, and
+-- compare against the approved fingerprint. Only a plan that still matches
+-- executes. Guards run here again because a check that passed before the
+-- lock means nothing once another operation can hold the store. Every exit
+-- path releases the lock. Returns 0 synced, 1 refused (stderr explains),
+-- 2 plan changed.
+local function executeUnderLock(direction, src, dst, approve)
 	local locked, lockErr = acquireSyncLock()
 	if not locked then
 		io.stderr:write("ember: " .. lockErr .. "\n")
 		return 1
 	end
-	local recheck = syncPlan(src, dst)
-	if planFingerprint("push", recheck.uploads, recheck.deletes) ~= approved then
+	local function refuse(code)
 		releaseSyncLock()
-		io.stderr:write("ember: the sync plan changed since you confirmed; nothing synced\n")
-		renderDryRun("pushing", src, dst, recheck.uploads, recheck.deletes,
-			"would upload (new or modified)", "would delete from remote")
-		return 1
+		return code
 	end
-	print("pushing " .. src .. " -> " .. dst)
+	if direction == "push" then
+		if not cloudPushGuards(dst) then return refuse(1) end
+	else
+		if not cloudPullGuards(src) then return refuse(1) end
+	end
+	local plan, planErr = syncPlan(src, dst)
+	if not plan then
+		io.stderr:write("ember: " .. planErr .. "\n")
+		io.stderr:write("ember: nothing synced; the plan could not be established\n")
+		return refuse(1)
+	end
+	if planFingerprint(direction, plan.uploads, plan.deletes) ~= tostring(approve or "") then
+		io.stderr:write("ember: the sync plan changed since it was approved; nothing executed\n")
+		if direction == "push" then
+			renderDryRun("pushing", src, dst, plan.uploads, plan.deletes,
+				"would upload (new or modified)", "would delete from remote")
+		else
+			renderDryRun("pulling", src, dst, plan.uploads, plan.deletes,
+				"would download (new or modified)", "would delete locally")
+		end
+		return refuse(2)
+	end
+	print((direction == "push" and "pushing " or "pulling ") .. src .. " -> " .. dst)
 	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
 	local out = pipe:read("a")
 	local code = pipe:close()
@@ -1934,97 +1962,62 @@ local function cmdCloudPush(opt)
 	return code and 0 or 1
 end
 
--- The execute half of the panel flow. Re-runs the guards, takes the lock,
--- regenerates the plan under it, and compares against the fingerprint the
--- user approved. rc 2 means the plan changed: the UI re-previews and asks
--- again; a different plan is never executed against an old approval.
-local function cmdCloudPushExecute(approve)
+local function cmdCloudPush(opt)
+	opt = opt or {}
 	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
 	if not cloudPushGuards(dst) then return 1 end
-	local locked, lockErr = acquireSyncLock()
-	if not locked then
-		io.stderr:write("ember: " .. lockErr .. "\n")
+	local plan, planErr = syncPlan(src, dst)
+	if not plan then
+		io.stderr:write("ember: " .. planErr .. "\n")
+		io.stderr:write("ember: nothing synced; the plan could not be established\n")
 		return 1
 	end
-	local plan = syncPlan(src, dst)
-	if planFingerprint("push", plan.uploads, plan.deletes) ~= tostring(approve or "") then
-		releaseSyncLock()
-		io.stderr:write("ember: the sync plan changed since it was approved; nothing executed\n")
+	if opt.dryRun then
 		renderDryRun("pushing", src, dst, plan.uploads, plan.deletes,
 			"would upload (new or modified)", "would delete from remote")
-		return 2
+		return 0
 	end
-	print("pushing " .. src .. " -> " .. dst)
-	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
-	local out = pipe:read("a")
-	local code = pipe:close()
-	releaseSyncLock()
-	print(trim(out or ""))
-	return code and 0 or 1
+	if #plan.deletes > 0 and not confirmDestructive("pushing", src, dst, plan, opt,
+			"would upload (new or modified)", "would delete from remote") then
+		return 1
+	end
+	return executeUnderLock("push", src, dst,
+		planFingerprint("push", plan.uploads, plan.deletes))
+end
+
+-- The execute half of the panel flow: see executeUnderLock. rc 2 means the
+-- plan changed: the UI re-previews and asks again; a different plan is never
+-- executed against an old approval.
+local function cmdCloudPushExecute(approve)
+	return executeUnderLock("push", cloudRoot() .. "/", cloudRemotePath() .. "/", approve)
 end
 
 local function cmdCloudPull(opt)
 	opt = opt or {}
 	local src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
 	if not cloudPullGuards(src) then return 1 end
+	local plan, planErr = syncPlan(src, dst)
+	if not plan then
+		io.stderr:write("ember: " .. planErr .. "\n")
+		io.stderr:write("ember: nothing synced; the plan could not be established\n")
+		return 1
+	end
 	if opt.dryRun then
-		local plan = syncPlan(src, dst)
 		renderDryRun("pulling", src, dst, plan.uploads, plan.deletes,
 			"would download (new or modified)", "would delete locally")
 		return 0
 	end
-	local plan = syncPlan(src, dst)
 	if #plan.deletes > 0 and not confirmDestructive("pulling", src, dst, plan, opt,
 			"would download (new or modified)", "would delete locally") then
 		return 1
 	end
-	local approved = planFingerprint("pull", plan.uploads, plan.deletes)
-	local locked, lockErr = acquireSyncLock()
-	if not locked then
-		io.stderr:write("ember: " .. lockErr .. "\n")
-		return 1
-	end
-	local recheck = syncPlan(src, dst)
-	if planFingerprint("pull", recheck.uploads, recheck.deletes) ~= approved then
-		releaseSyncLock()
-		io.stderr:write("ember: the sync plan changed since you confirmed; nothing synced\n")
-		renderDryRun("pulling", src, dst, recheck.uploads, recheck.deletes,
-			"would download (new or modified)", "would delete locally")
-		return 1
-	end
-	print("pulling " .. src .. " -> " .. dst)
-	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
-	local out = pipe:read("a")
-	local code = pipe:close()
-	releaseSyncLock()
-	print(trim(out or ""))
-	return code and 0 or 1
+	return executeUnderLock("pull", src, dst,
+		planFingerprint("pull", plan.uploads, plan.deletes))
 end
 
--- The pull half of the panel execute flow; see cmdCloudPushExecute.
+-- The pull half of the panel execute flow; see executeUnderLock.
 local function cmdCloudPullExecute(approve)
-	local src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
-	if not cloudPullGuards(src) then return 1 end
-	local locked, lockErr = acquireSyncLock()
-	if not locked then
-		io.stderr:write("ember: " .. lockErr .. "\n")
-		return 1
-	end
-	local plan = syncPlan(src, dst)
-	if planFingerprint("pull", plan.uploads, plan.deletes) ~= tostring(approve or "") then
-		releaseSyncLock()
-		io.stderr:write("ember: the sync plan changed since it was approved; nothing executed\n")
-		renderDryRun("pulling", src, dst, plan.uploads, plan.deletes,
-			"would download (new or modified)", "would delete locally")
-		return 2
-	end
-	print("pulling " .. src .. " -> " .. dst)
-	local pipe = io.popen("rclone sync --stats-one-line --exclude '.ember/**' --exclude /operations.log '" .. src .. "' '" .. dst .. "' 2>&1")
-	local out = pipe:read("a")
-	local code = pipe:close()
-	releaseSyncLock()
-	print(trim(out or ""))
-	return code and 0 or 1
+	return executeUnderLock("pull", cloudRemotePath() .. "/", cloudRoot() .. "/", approve)
 end
 
 local function cmdCloudStatus()
@@ -3227,7 +3220,11 @@ local function cloudPlanJson(direction)
 		return string.format('{"ok":false,"stage":"validating","text":%s}',
 			jsonString(guardText ~= "" and guardText or "cloud sync is not ready"))
 	end
-	local plan = syncPlan(src, dst)
+	local plan, planErr = syncPlan(src, dst)
+	if not plan then
+		return string.format('{"ok":false,"stage":"planning","text":%s}',
+			jsonString(planErr))
+	end
 	return string.format(
 		'{"ok":true,"direction":%s,"destructive":%s,"copies":%d,"deletes":%d,'
 		.. '"copyPaths":%s,"copyPathsTruncated":%s,"deletePaths":%s,"deletePathsTruncated":%s,"planId":%s}',
