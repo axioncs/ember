@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.10.2
+
+One fix from the v0.10.1 boot log: the missing-config-key line (demoted from
+a Notify popup to a log line in v0.10.1) lost the newline the Notify level
+used to append, gluing the next log line onto it. Terminated properly now.
+
 ## v0.10.1
 
 The responsiveness release. The panel no longer waits on network-bound data
