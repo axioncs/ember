@@ -1,5 +1,50 @@
 # Changelog
 
+## v0.10.1-beta.1
+
+The responsiveness release. The panel no longer waits on network-bound data
+before it can open, cloud previews take one remote snapshot instead of
+repeated listings, and the core's own hot paths stopped generating the work
+that made Steam feel slow.
+
+### Panel and CLI
+
+- The watch tick no longer blocks on release fetches, a cloud-status
+  subprocess, or the doctor's network probe: release and cloud data refresh
+  in detached jobs and fill in when ready, doctor runs without its remote
+  probe. Measured first panel push on the development machine: ~12s -> 0.06s.
+- One combined probe/push/queue evaluation per tick; data is pushed only
+  when it changed; badges redraw only per target+URL (60s expiry); ticks are
+  deadline-scheduled and slow ticks are logged.
+- CDP evaluations have one hard deadline (was per-recv, so a trickling peer
+  extended them indefinitely), fragmented responses reassemble, and panel
+  requests time out instead of hanging a tab forever.
+- `status`, `doctor` and `ui status` probe processes and files in pure Lua
+  instead of a shell spawn per fact (status: 0.31s -> 0.04s locally).
+- Cloud guards take one remote snapshot (one listing + one copy of the
+  cn/manifest files) instead of three listings plus per-file `rclone cat`s;
+  push preview measured 53s -> 24s with stage output. Snapshot failures
+  refuse the sync with rclone's error instead of reading as empty.
+- Honest surfaces: `--help` exits 0, unknown commands/flags exit 2, imports
+  fail when copies fail, the installer resolves its release tag lazily with
+  bounded downloads and a required checksum, and the release packager
+  refuses to ship an archive with no installer.
+
+### Core
+
+- A dead inotify fd no longer spins a watcher thread at 100% CPU forever
+  (found live: the Steam supervisor's watcher thread, `POLLNVAL` loop);
+  it warns once and falls back to timed idle ticks.
+- Boot provisioning runs once in the claiming process instead of on every
+  exec stage, and repeat provision fetches for an unchanged change number
+  are cooled down for 10 minutes (one historical boot made 1,128 CM
+  sessions).
+- Logging is timestamped and buffered (flush at Warn+/64KiB instead of a
+  write syscall per line), dedup sets are bounded, rotation happens
+  in-writer at 32MiB, and the per-message cloud/hkIPC floods are gone.
+  A missing config key (always a default) is a log line, not a popup.
+- Hot config maps are looked up under the lock instead of copied per call.
+
 ## v0.10.0
 
 The reliability and safety release. Save management became auditable and
