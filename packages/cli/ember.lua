@@ -501,8 +501,8 @@ local function savesScan()
 	local out = sh("timeout 180 '" .. have .. "' backup --preview </dev/null 2>&1")
 	local games = saveGamesFromPreview(out)
 	if #games == 0 then
-		local head = out:match("^([^\n]*)") or ""
-		return nil, (head ~= "" and head) or "no saves detected"
+		local last = trim(out:match("([^\n]*)\n*$") or "")
+		return nil, (last ~= "" and last) or "no saves detected"
 	end
 	return games, nil
 end
@@ -3388,6 +3388,8 @@ local function cmdCloudBackupAll()
 		io.stderr:write("  Other distros: install ludusavi and re-run.\n")
 		return 1
 	end
+	print("scanning for saves...")
+	io.stdout:flush()
 	local games, err = savesScan()
 	if not games then
 		io.stderr:write("ember: " .. (err or "save scan failed") .. "\n")
