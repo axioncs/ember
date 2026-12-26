@@ -74,8 +74,7 @@ installer_src="${EMBER_CORE_SRC:-}"
 if [ -n "$installer_src" ] && [ -f "$installer_src/setup.sh" ]; then
 	install -m755 "$installer_src/setup.sh" "$stage/setup.sh"
 	mkdir -p "$stage/tools"
-	for lib in desktop-coverage.lib.sh launcher-shim.lib.sh \
-	           desktop-guardian-units.lib.sh ember-units.lib.sh
+	for lib in ember-units.lib.sh
 	do
 		if [ -f "$installer_src/tools/$lib" ]; then
 			install -m644 "$installer_src/tools/$lib" "$stage/tools/$lib"
