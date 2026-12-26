@@ -2,6 +2,10 @@
 	"use strict";
 	var TOKEN = "__EMBER_TOKEN__";
 	if (window.__emberPanelLoaded && window.__emberPanelToken === TOKEN) return "keep: already loaded";
+	if (window.__emberPanelCleanup) {
+		try { window.__emberPanelCleanup(); } catch (e) {}
+		window.__emberPanelCleanup = null;
+	}
 	var staleButton = document.getElementById("ember-panel-button");
 	if (staleButton) staleButton.remove();
 	var staleOverlay = document.getElementById("ember-panel-overlay");
@@ -16,7 +20,10 @@
 			var focusInside = overlay.contains(document.activeElement);
 			if (!focusInside && !importState && !confirmingRemove && currentTab !== "config" &&
 				!(currentTab === "cloud" && cloudView !== "status")) {
+				var mainEl = overlay.querySelector(".ember-main");
+				var scrollTop = mainEl ? mainEl.scrollTop : 0;
 				select(currentTab);
+				if (mainEl) mainEl.scrollTop = scrollTop;
 			}
 		}
 	};
@@ -109,11 +116,24 @@
 			q.push(item);
 			localStorage.setItem("ember_queue", JSON.stringify(q));
 			pending[id] = resolve;
+			var longOp = /^(saves\.|cloud\.(push|pull)|games\.import\.)/.test(fn) || /Preview$/.test(fn) || /Execute$/.test(fn);
+			setTimeout(function () {
+				if (!pending[id]) return;
+				delete pending[id];
+				try {
+					var rest = JSON.parse(localStorage.getItem("ember_queue") || "[]").filter(function (it) { return it.id !== id; });
+					localStorage.setItem("ember_queue", JSON.stringify(rest));
+				} catch (e) {}
+				resolve({ ok: false, text: "ember host did not answer in time - try again" });
+			}, longOp ? 900000 : 45000);
 			poll();
 		});
 	}
 
 	function poll() {
+		var hasPending = false;
+		for (var p in pending) { hasPending = true; break; }
+		if (!hasPending) return;
 		var m = {};
 		try { m = JSON.parse(localStorage.getItem("ember_results") || "{}"); } catch (e) { return; }
 		var changed = false;
@@ -129,7 +149,7 @@
 		}
 		if (changed) localStorage.setItem("ember_results", JSON.stringify(m));
 	}
-	setInterval(poll, 250);
+	var pollTimer = setInterval(poll, 250);
 
 	function announce(msg) {
 		if (!liveRegion) return;
@@ -1266,7 +1286,14 @@
 	document.addEventListener("pointerdown", captureButton, true);
 	document.addEventListener("click", captureButton, true);
 
-	setInterval(ensureButton, 1500);
+	var ensureTimer = setInterval(ensureButton, 1500);
+	window.__emberPanelCleanup = function () {
+		clearInterval(pollTimer);
+		clearInterval(ensureTimer);
+		document.removeEventListener("keydown", onKey, true);
+		document.removeEventListener("pointerdown", captureButton, true);
+		document.removeEventListener("click", captureButton, true);
+	};
 	ensureButton();
 
 	return "ok: panel";

@@ -25,6 +25,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 
 /* ------------------------------------------------------------------ base64 */
@@ -211,11 +212,32 @@ static ssize_t read_until(int fd, char *buf, size_t cap, const char *needle)
 	return -1;
 }
 
-static ssize_t read_exact(int fd, void *buf, size_t len)
+static uint64_t now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+static int set_recv_deadline(int fd, uint64_t deadline_ms)
+{
+	if (!deadline_ms)
+		return 0;
+	uint64_t now = now_ms();
+	if (now >= deadline_ms)
+		return -1;
+	uint64_t rem = deadline_ms - now;
+	struct timeval tv = { (time_t)(rem / 1000), (suseconds_t)(rem % 1000) * 1000 };
+	return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv) == 0 ? 0 : -1;
+}
+
+static ssize_t read_exact(int fd, void *buf, size_t len, uint64_t deadline_ms)
 {
 	unsigned char *p = buf;
 	size_t got = 0;
 	while (got < len) {
+		if (set_recv_deadline(fd, deadline_ms) != 0)
+			return -1;
 		ssize_t n = recv(fd, p + got, len - got, 0);
 		if (n <= 0)
 			return -1;
@@ -268,14 +290,18 @@ static int ws_send_text(int fd, const char *text)
 	return rc;
 }
 
-/* Reads one complete data frame into out (NUL-terminated). Pings are answered.
- * Fragmented frames are rejected rather than half-handled: a truncated CDP
- * response would be reported as "no answer" and cost a debugging round. */
-static ssize_t ws_read_message(int fd, char *out, size_t cap)
+/* Reads one complete message into out (NUL-terminated): fragmented frames are
+ * reassembled up to cap, control frames are handled inline, and the whole
+ * message must arrive before deadline_ms. */
+static ssize_t ws_read_message(int fd, char *out, size_t cap, uint64_t deadline_ms)
 {
+	size_t have = 0;
+	int started = 0;
 	for (;;) {
+		if (set_recv_deadline(fd, deadline_ms) != 0)
+			return -1;
 		unsigned char head[2];
-		if (read_exact(fd, head, 2) < 0)
+		if (read_exact(fd, head, 2, deadline_ms) < 0)
 			return -1;
 
 		int fin = head[0] & 0x80;
@@ -285,12 +311,12 @@ static ssize_t ws_read_message(int fd, char *out, size_t cap)
 
 		if (len == 126) {
 			unsigned char ext[2];
-			if (read_exact(fd, ext, 2) < 0)
+			if (read_exact(fd, ext, 2, deadline_ms) < 0)
 				return -1;
 			len = (uint64_t)ext[0] << 8 | ext[1];
 		} else if (len == 127) {
 			unsigned char ext[8];
-			if (read_exact(fd, ext, 8) < 0)
+			if (read_exact(fd, ext, 8, deadline_ms) < 0)
 				return -1;
 			len = 0;
 			for (int i = 0; i < 8; i++)
@@ -298,32 +324,64 @@ static ssize_t ws_read_message(int fd, char *out, size_t cap)
 		}
 
 		unsigned char mask[4] = { 0 };
-		if (masked && read_exact(fd, mask, 4) < 0)
+		if (masked && read_exact(fd, mask, 4, deadline_ms) < 0)
 			return -1;
 
-		if (len + 1 > cap)
-			return -1;
-		if (len > 0 && read_exact(fd, out, len) < 0)
-			return -1;
-		for (uint64_t i = 0; i < len && masked; i++)
-			out[i] ^= (char)mask[i % 4];
-		out[len] = '\0';
-
-		if (opcode == 0x9) { /* ping → pong (unmasked payload copy is fine) */
-			unsigned char pong[2 + 4] = { 0x8A, 0x80, 0, 0, 0, 0 };
-			send_all(fd, pong, sizeof pong);
+		if (opcode >= 0x8) {
+			char ctrl[256];
+			size_t take = len < sizeof ctrl ? (size_t)len : sizeof ctrl;
+			if (take > 0 && read_exact(fd, ctrl, take, deadline_ms) < 0)
+				return -1;
+			for (uint64_t left = len - take; left > 0;) {
+				char drain[256];
+				size_t chunk = left < sizeof drain ? (size_t)left : sizeof drain;
+				if (read_exact(fd, drain, chunk, deadline_ms) < 0)
+					return -1;
+				left -= chunk;
+			}
+			if (masked)
+				for (size_t i = 0; i < take; i++)
+					ctrl[i] ^= (char)mask[i % 4];
+			if (opcode == 0x9 && len <= 125) {
+				unsigned char pong[2 + 4 + 125];
+				unsigned char pmask[4];
+				if (getentropy(pmask, sizeof pmask) != 0) {
+					pmask[0] = 0x12; pmask[1] = 0x34; pmask[2] = 0x56; pmask[3] = 0x78;
+				}
+				pong[0] = 0x8A;
+				pong[1] = 0x80 | (unsigned char)len;
+				memcpy(pong + 2, pmask, 4);
+				for (uint64_t i = 0; i < len; i++)
+					pong[6 + i] = (unsigned char)(ctrl[i] ^ (char)pmask[i % 4]);
+				send_all(fd, pong, 6 + (size_t)len);
+				continue;
+			}
+			if (opcode == 0x8)
+				return -1;
 			continue;
 		}
-		if (opcode == 0x8) /* close */
-			return -1;
+
 		if (opcode == 0x1 || opcode == 0x2) {
-			if (!fin) {
-				fprintf(stderr, "ember-cdpd: fragmented response, unsupported\n");
+			if (started)
 				return -1;
-			}
-			return (ssize_t)len;
+			started = 1;
+		} else if (opcode != 0x0 || !started) {
+			return -1;
 		}
-		/* anything else (pong, control) is not a message */
+		if (len >= (uint64_t)cap)
+			return -1;
+		if (have + (size_t)len + 1 > cap)
+			return -1;
+		if (len > 0 && read_exact(fd, out + have, (size_t)len, deadline_ms) < 0)
+			return -1;
+		if (masked)
+			for (uint64_t i = 0; i < len; i++)
+				out[have + i] ^= (char)mask[i % 4];
+		have += (size_t)len;
+		if (fin) {
+			out[have] = '\0';
+			return (ssize_t)have;
+		}
 	}
 }
 
@@ -421,10 +479,60 @@ static int json_string_after(const char *json, const char *key, char *out, size_
 			case 'n': out[o++] = '\n'; break;
 			case 't': out[o++] = '\t'; break;
 			case 'r': out[o++] = '\r'; break;
-			case 'u': /* keep it readable: emit the escape as-is */
-				out[o++] = '\\';
-				if (o + 1 < cap) out[o++] = 'u';
+			case 'u': {
+				unsigned cp = 0;
+				int hexok = p[1] && p[2] && p[3] && p[4];
+				if (hexok) {
+					for (int i = 1; i <= 4; i++) {
+						char h = p[i];
+						unsigned d = (h >= '0' && h <= '9') ? (unsigned)(h - '0')
+							: (h >= 'a' && h <= 'f') ? (unsigned)(h - 'a' + 10)
+							: (h >= 'A' && h <= 'F') ? (unsigned)(h - 'A' + 10) : 99;
+						if (d > 15) { hexok = 0; break; }
+						cp = cp * 16 + d;
+					}
+				}
+				if (!hexok) {
+					out[o++] = '\\';
+					if (o + 1 < cap) out[o++] = 'u';
+					break;
+				}
+				unsigned full = cp;
+				int extra = 4;
+				if (cp >= 0xD800 && cp <= 0xDBFF && p[5] == '\\' && p[6] == 'u' && p[7] && p[8] && p[9] && p[10]) {
+					unsigned lo = 0;
+					int lok = 1;
+					for (int i = 7; i <= 10; i++) {
+						char h = p[i];
+						unsigned d = (h >= '0' && h <= '9') ? (unsigned)(h - '0')
+							: (h >= 'a' && h <= 'f') ? (unsigned)(h - 'a' + 10)
+							: (h >= 'A' && h <= 'F') ? (unsigned)(h - 'A' + 10) : 99;
+						if (d > 15) { lok = 0; break; }
+						lo = lo * 16 + d;
+					}
+					if (lok && lo >= 0xDC00 && lo <= 0xDFFF) {
+						full = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+						extra = 10;
+					}
+				}
+				if (full < 0x80) {
+					if (o + 1 < cap) out[o++] = (char)full;
+				} else if (full < 0x800) {
+					if (o + 1 < cap) out[o++] = (char)(0xC0 | (full >> 6));
+					if (o + 1 < cap) out[o++] = (char)(0x80 | (full & 0x3F));
+				} else if (full < 0x10000) {
+					if (o + 1 < cap) out[o++] = (char)(0xE0 | (full >> 12));
+					if (o + 1 < cap) out[o++] = (char)(0x80 | ((full >> 6) & 0x3F));
+					if (o + 1 < cap) out[o++] = (char)(0x80 | (full & 0x3F));
+				} else {
+					if (o + 1 < cap) out[o++] = (char)(0xF0 | (full >> 18));
+					if (o + 1 < cap) out[o++] = (char)(0x80 | ((full >> 12) & 0x3F));
+					if (o + 1 < cap) out[o++] = (char)(0x80 | ((full >> 6) & 0x3F));
+					if (o + 1 < cap) out[o++] = (char)(0x80 | (full & 0x3F));
+				}
+				p += extra;
 				break;
+			}
 			default: out[o++] = *p; break;
 			}
 			p++;
@@ -642,8 +750,9 @@ int main(int argc, char **argv)
 			close(fd);
 			return 1;
 		}
+		uint64_t deadline = now_ms() + (uint64_t)(timeout_ms > 0 ? timeout_ms : 15000);
 		for (;;) {
-			ssize_t n = ws_read_message(fd, reply, cap);
+			ssize_t n = ws_read_message(fd, reply, cap, deadline);
 			if (n < 0) {
 				fprintf(stderr, "ember-cdpd: no response\n");
 				break;
