@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.10.1-beta.1
+## v0.10.1
 
 The responsiveness release. The panel no longer waits on network-bound data
 before it can open, cloud previews take one remote snapshot instead of

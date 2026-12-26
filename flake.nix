@@ -45,12 +45,7 @@
       # source in that window — slower, but it cannot install the wrong
       # library. Set the block immediately after each tag, with the hash the
       # release workflow printed.
-      coreRelease = {
-        version = "0.10.0";
-        url =
-          "https://github.com/axioncs/ember/releases/download/v0.10.0/ember-v0.10.0-x86_64-linux.tar.gz";
-        sha256 = "cef740bf23d87503c6f09bd7789aaeebb4d8f6eb92e5cffa1a02c83705c95e09";
-      };
+      coreRelease = null;
 
       # Beta artifact. Kept separate from the stable pin: the module's
       # `channel` option selects it, and a beta tag never disturbs stable
@@ -117,7 +112,7 @@
         # remote). No Steam and no real cloud remote.
         cliFixtures = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cli-fixtures";
-          version = "0.10.1-beta.1";
+          version = "0.10.1";
           src = ./.;
           nativeBuildInputs = [
             pkgs.lua
@@ -186,7 +181,7 @@
           in
           pkgs.stdenv.mkDerivation {
             pname = "ember-test-nixos-cloud-unit";
-            version = "0.10.1-beta.1";
+            version = "0.10.1";
             src = ./.;
             buildPhase = ''
               runHook preBuild
@@ -201,7 +196,7 @@
           };
         cloudstorePut = pkgs.stdenv.mkDerivation {
           pname = "ember-test-cloudstore-put";
-          version = "0.10.1-beta.1";
+          version = "0.10.1";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake
@@ -216,7 +211,7 @@
         # suite and CI. There is no standalone `test-stplugin` target.
         stplugin = pkgs.stdenv.mkDerivation {
           pname = "ember-test-stplugin";
-          version = "0.10.1-beta.1";
+          version = "0.10.1";
           src = ember-core;
           nativeBuildInputs = [
             pkgs.gnumake

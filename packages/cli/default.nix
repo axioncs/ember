@@ -13,7 +13,7 @@
 }:
 stdenv.mkDerivation {
   pname = "ember-cli";
-  version = "0.10.1-beta.1";
+  version = "0.10.1";
 
   src = ./.;
 
