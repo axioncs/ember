@@ -195,9 +195,15 @@ local function cmdImport(path)
 	if lower:sub(-4) == ".lua" then
 		mkdirp(stplugDir())
 		local counts = scanScript(path)
-		ok("cp -f '" .. path .. "' '" .. stplugDir() .. "/" .. base .. "'")
+		if not ok("cp -f " .. quoteArg(path) .. " " .. quoteArg(stplugDir() .. "/" .. base)) then
+			io.stderr:write("ember: cannot copy " .. path .. " into " .. stplugDir() .. "\n")
+			return 1
+		end
 		print(string.format("imported %s: %d app id(s), %d depot key(s), %d manifest pin(s)",
 			base, count(counts.apps), count(counts.keys), count(counts.pins)))
+		if count(counts.apps) == 0 and count(counts.keys) == 0 and count(counts.pins) == 0 then
+			print("warning: no addappid, depot keys, or manifest pins were recognized in this file; Steam will treat it as empty")
+		end
 		print("Steam picks it up on the next config reload; no restart needed.")
 		return 0
 	end
@@ -205,7 +211,7 @@ local function cmdImport(path)
 	if lower:sub(-4) == ".zip" then
 		-- Reject archives that would write outside the extraction directory
 		-- before unzip gets a chance to do it.
-		for entry in sh("unzip -Z1 '" .. path .. "' 2>/dev/null"):gmatch("[^\n]+") do
+		for entry in sh("unzip -Z1 " .. quoteArg(path) .. " 2>/dev/null"):gmatch("[^\n]+") do
 			if entry:match("^/") or entry:match("^%.%.") or entry:match("/%.%./") or entry:match("^%a:") then
 				io.stderr:write("ember: refusing " .. path .. ": unsafe entry '" .. entry .. "'\n")
 				return 1
@@ -213,9 +219,13 @@ local function cmdImport(path)
 		end
 
 		local tmp = trim(sh("mktemp -d"))
-		if not ok("unzip -o -q '" .. path .. "' -d '" .. tmp .. "'") then
-			ok("rm -rf '" .. tmp .. "'")
-			io.stderr:write("ember: cannot extract " .. path .. "\n")
+		local extractPipe = io.popen("unzip -o -q " .. quoteArg(path) .. " -d " .. quoteArg(tmp) .. " 2>&1")
+		local extractOut = (extractPipe and extractPipe:read("a")) or ""
+		local extractRan = extractPipe and extractPipe:close() or false
+		if not extractRan then
+			ok("rm -rf " .. quoteArg(tmp))
+			local lastLine = trim(extractOut:match("([^\n]*)\n*$") or "")
+			io.stderr:write("ember: cannot extract " .. path .. (lastLine ~= "" and (": " .. lastLine) or "") .. "\n")
 			return 1
 		end
 
@@ -226,31 +236,39 @@ local function cmdImport(path)
 		-- watched, so copying a script triggers a reload — the store has to be
 		-- complete by then or the reload publishes nothing.
 		local sources = {}
-		for source in sh("find '" .. tmp .. "' -type f"):gmatch("[^\n]+") do
+		for source in sh("find " .. quoteArg(tmp) .. " -type f"):gmatch("[^\n]+") do
 			table.insert(sources, source)
 		end
 
-		local manifests, scripts, rejected = 0, 0, 0
+		local manifests, scripts, rejected, ignored, failed = 0, 0, 0, 0, 0
 		for _, source in ipairs(sources) do
 			local name = source:match("([^/]+)$")
 			if isManifestName(name) then
 				if looksLikeManifest(source) then
-					ok("cp -f '" .. source .. "' '" .. storeDir() .. "/" .. name .. "'")
-					manifests = manifests + 1
+					if ok("cp -f " .. quoteArg(source) .. " " .. quoteArg(storeDir() .. "/" .. name)) then
+						manifests = manifests + 1
+					else
+						failed = failed + 1
+					end
 				else
 					rejected = rejected + 1
 				end
+			elseif name:sub(-4) ~= ".lua" then
+				ignored = ignored + 1
 			end
 		end
 		for _, source in ipairs(sources) do
 			local name = source:match("([^/]+)$")
 			if name:sub(-4) == ".lua" and not isManifestName(name) then
-				ok("cp -f '" .. source .. "' '" .. stplugDir() .. "/" .. name .. "'")
-				scripts = scripts + 1
+				if ok("cp -f " .. quoteArg(source) .. " " .. quoteArg(stplugDir() .. "/" .. name)) then
+					scripts = scripts + 1
+				else
+					failed = failed + 1
+				end
 			end
 		end
 
-		ok("rm -rf '" .. tmp .. "'")
+		ok("rm -rf " .. quoteArg(tmp))
 
 		-- A manifest-only archive touches nothing the watcher watches, so force
 		-- the reload explicitly.
@@ -258,13 +276,19 @@ local function cmdImport(path)
 			ok("touch '" .. configDir() .. "/config.yaml'")
 		end
 		print(string.format("imported %s: %d manifest(s), %d script(s)", base, manifests, scripts))
+		if failed > 0 then
+			io.stderr:write(string.format("ember: %d file(s) could not be copied into ember's store\n", failed))
+		end
 		if rejected > 0 then
 			print(string.format("skipped %d file(s) that are not Steam manifests", rejected))
+		end
+		if ignored > 0 then
+			print(string.format("ignored %d file(s) that are neither manifests nor scripts", ignored))
 		end
 		if manifests > 0 then
 			print("Manifests are published to depotcache on the next config reload.")
 		end
-		return 0
+		return failed > 0 and 1 or 0
 	end
 
 	io.stderr:write("ember: unsupported file type: " .. path .. " (expected .lua or .zip)\n")
@@ -2555,9 +2579,18 @@ local function cmdCloud()
 ember cloud <command>
 
   setup           choose which rclone remote saves sync to
-  push            upload the save store to the configured rclone remote
-  pull            download the remote over the local store
+  push [--dry-run] [--yes]
+                  upload the save store to the configured rclone remote
+  pull [--dry-run] [--yes]
+                  download the remote over the local store
   status          show local and remote save counts
+  conflicts       list accounts/apps/paths whose change numbers diverged
+  gc [--apply]    list (or reclaim) orphaned blobs in the local store
+  resolve <account>/<app>/<path> <local|remote>
+                  settle one conflicted file in the chosen direction
+  history [n]     show recorded backup/restore operations, newest first
+  backup [name]   back up a title's saves via ludusavi (--all for every title)
+  restore [name]  snapshot current saves, then restore a backup via ludusavi
 
 Configure: rclone config, then add CloudRemote: <name> to
 ~/.config/ember/config.yaml
@@ -3936,12 +3969,18 @@ local function cmdUI(sub, arg2, arg3)
 	print(string.format("%-18s%s", "marker", isFile(marker) and marker or "absent (" .. marker .. ")"))
 
 	local helpers = webhelpers()
+	local withPort = {}
+	for _, helper in ipairs(helpers) do
+		if helper.port then table.insert(withPort, helper) end
+	end
 	if #helpers == 0 then
 		print(string.format("%-18s%s", "webhelper", "not running"))
+	elseif #withPort == 0 then
+		print(string.format("%-18s%s", "webhelper", #helpers .. " process(es), none carries --remote-debugging-port"))
 	else
-		for _, helper in ipairs(helpers) do
+		for _, helper in ipairs(withPort) do
 			print(string.format("%-18s%s", "webhelper",
-				"pid " .. helper.pid .. ", port " .. (helper.port and tostring(helper.port) or "none")))
+				"pid " .. helper.pid .. ", port " .. helper.port))
 		end
 	end
 
@@ -3971,7 +4010,9 @@ local function cmdUI(sub, arg2, arg3)
 
 	print(string.format("%-18s%s", "targets", tostring(#targets)))
 	for _, target in ipairs(targets) do
-		print(string.format("  %-9s %s", target.kind or "?", target.title or target.url or "?"))
+		if not (target.url or ""):match("^data:") then
+			print(string.format("  %-9s %s", target.kind or "?", target.title or target.url or "?"))
+		end
 	end
 	return 0
 end
@@ -4158,6 +4199,10 @@ elseif command == "list" then
 elseif command == "status" then
 	os.exit(cmdStatus())
 elseif command == "doctor" then
+	if (arg[2] ~= nil and arg[2] ~= "--json") or arg[3] ~= nil then
+		io.stderr:write("ember doctor: unknown argument: " .. tostring(arg[2] or arg[3]) .. " (expected --json)\n")
+		os.exit(2)
+	end
 	os.exit(cmdDoctor(arg[2] == "--json"))
 elseif command == "update" then
 	local check, channel = false, "stable"
@@ -4168,6 +4213,9 @@ elseif command == "update" then
 		elseif arg[i] == "--channel" then
 			channel = arg[i + 1] or "stable"
 			i = i + 1
+		else
+			io.stderr:write("ember update: unknown argument: " .. tostring(arg[i]) .. "\n")
+			os.exit(2)
 		end
 		i = i + 1
 	end
@@ -4180,7 +4228,12 @@ elseif command == "cloud" then
 	elseif sub == "push" or sub == "pull" then
 		local opt = {}
 		for i = 3, #arg do
-			if arg[i] == "--dry-run" then opt.dryRun = true elseif arg[i] == "--yes" then opt.yes = true end
+			if arg[i] == "--dry-run" then opt.dryRun = true
+			elseif arg[i] == "--yes" then opt.yes = true
+			else
+				io.stderr:write("ember cloud " .. sub .. ": unknown argument: " .. tostring(arg[i]) .. "\n")
+				os.exit(2)
+			end
 		end
 		os.exit(sub == "push" and cmdCloudPush(opt) or cmdCloudPull(opt))
 	elseif sub == "status" then os.exit(cmdCloudStatus())
@@ -4195,17 +4248,30 @@ elseif command == "cloud" then
 		os.exit(cmdCloudSaveOp("backup", table.unpack(arg, 3)))
 	elseif sub == "restore" then
 		os.exit(cmdCloudSaveOp("restore", table.unpack(arg, 3)))
-	else os.exit(cmdCloud()) end
+	elseif sub == nil then os.exit(cmdCloud())
+	else
+		io.stderr:write("ember cloud: unknown subcommand: " .. tostring(sub) .. "\n\n")
+		cmdCloud()
+		os.exit(2)
+	end
 elseif command == "logs" then
 	if arg[2] == "save" then
 		os.exit(cmdLogsSave(arg[3]))
 	end
-	os.exit(usage() and 0 or 1)
+	io.stderr:write("ember logs: unknown subcommand: " .. tostring(arg[2]) .. " (expected: save [path])\n")
+	usage()
+	os.exit(2)
 elseif command == "uninstall" then
 	os.exit(cmdUninstall(arg[2] == "--purge"))
 elseif command == "purge" then
 	os.exit(cmdUninstall(true))
-else
+elseif command == "--help" or command == "-h" or command == "help" then
 	usage()
-	os.exit(command == nil and 0 or 1)
+	os.exit(0)
+else
+	if command ~= nil then
+		io.stderr:write("ember: unknown command: " .. tostring(command) .. "\n\n")
+	end
+	usage()
+	os.exit(command == nil and 0 or 2)
 end
