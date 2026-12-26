@@ -45,7 +45,12 @@
       # source in that window — slower, but it cannot install the wrong
       # library. Set the block immediately after each tag, with the hash the
       # release workflow printed.
-      coreRelease = null;
+      coreRelease = {
+        version = "0.10.1";
+        url =
+          "https://github.com/axioncs/ember/releases/download/v0.10.1/ember-v0.10.1-x86_64-linux.tar.gz";
+        sha256 = "3f34e46fb38e528b322031ffab663bd1521bc8e6691be7c6a0de02050b29e84a";
+      };
 
       # Beta artifact. Kept separate from the stable pin: the module's
       # `channel` option selects it, and a beta tag never disturbs stable
