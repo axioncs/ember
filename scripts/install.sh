@@ -46,14 +46,15 @@ MARKER="X-Ember-Alternative"
 # something to compare against. Stable uses GitHub's "latest"; beta asks the
 # releases list for the newest tag with a -beta suffix.
 EMBER_CHANNEL="${EMBER_CHANNEL:-stable}"
-if [ -z "${EMBER_VERSION:-}" ]; then
+resolve_version() {
+	[ -n "${EMBER_VERSION:-}" ] && return 0
 	if [ "$EMBER_CHANNEL" = "beta" ]; then
-		EMBER_VERSION="$(curl -fsSL 'https://api.github.com/repos/axioncs/ember/releases?per_page=20' 2>/dev/null \
+		EMBER_VERSION="$(curl -fsSL --connect-timeout 5 --max-time 20 'https://api.github.com/repos/axioncs/ember/releases?per_page=20' 2>/dev/null \
 			| sed -n 's/.*"tag_name": *"\([^"]*-beta[^"]*\)".*/\1/p' | head -1)"
 	fi
-	[ -n "${EMBER_VERSION:-}" ] || EMBER_VERSION="$(curl -fsSL https://api.github.com/repos/axioncs/ember/releases/latest 2>/dev/null \
+	[ -n "${EMBER_VERSION:-}" ] || EMBER_VERSION="$(curl -fsSL --connect-timeout 5 --max-time 20 https://api.github.com/repos/axioncs/ember/releases/latest 2>/dev/null \
 		| sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)"
-fi
+}
 
 usage() {
 	cat <<'EOF'
@@ -305,20 +306,20 @@ prebuilt() {
 
 	url="$RELEASES/$EMBER_VERSION/ember-$EMBER_VERSION-x86_64-linux.tar.gz"
 	say "downloading ember $EMBER_VERSION ($(uname -m))"
-	curl -fsSL "$url" -o "$work/ember.tar.gz" 2>/dev/null || {
-		say "no release artifact for $EMBER_VERSION; building from source"
+	curl -fsSL --connect-timeout 10 --max-time 600 "$url" -o "$work/ember.tar.gz" || {
+		say "download failed for $EMBER_VERSION (network, or no artifact published for this tag); building from source"
 		return 1
 	}
 
-	# The checksum is published beside the tarball. Verify it when it exists:
-	# a truncated or swapped artifact must not be installed as a library that
-	# loads into Steam.
-	if curl -fsSL "$url.sha256" -o "$work/ember.sha256" 2>/dev/null; then
-		expected="$(sed -n 's/^\([0-9a-f]\{64\}\).*/\1/p' "$work/ember.sha256" | head -1)"
-		actual="$(sha256sum "$work/ember.tar.gz" | cut -d' ' -f1)"
-		[ -n "$expected" ] || die "cannot parse the published checksum"
-		[ "$expected" = "$actual" ] || die "checksum mismatch for $url (got $actual)"
-	fi
+	# The checksum is published beside the tarball and is required: a truncated
+	# or swapped artifact must not be installed as a library that loads into
+	# Steam, and an unverifiable download is not a judgment call to make silently.
+	curl -fsSL --connect-timeout 10 --max-time 60 "$url.sha256" -o "$work/ember.sha256" || \
+		die "cannot download the published checksum for $url; refusing to install an unverified artifact"
+	expected="$(sed -n 's/^\([0-9a-f]\{64\}\).*/\1/p' "$work/ember.sha256" | head -1)"
+	actual="$(sha256sum "$work/ember.tar.gz" | cut -d' ' -f1)"
+	[ -n "$expected" ] || die "cannot parse the published checksum"
+	[ "$expected" = "$actual" ] || die "checksum mismatch for $url (got $actual)"
 
 	tar xzf "$work/ember.tar.gz" -C "$stage" || die "cannot unpack $url"
 	[ -f "$stage/ember-core.so" ] || die "release artifact is missing ember-core.so"
@@ -365,10 +366,12 @@ from_source() {
 	say "fetching the CLI"
 	cli="$RAW_CLI/main/packages/cli/ember.lua"
 	[ -n "${EMBER_VERSION:-}" ] && cli="$RAW_CLI/$EMBER_VERSION/packages/cli/ember.lua"
-	curl -fsSL "$cli" -o "$stage/ember.lua" ||
-		curl -fsSL "$RAW_CLI/main/packages/cli/ember.lua" -o "$stage/ember.lua" ||
+	curl -fsSL --connect-timeout 10 --max-time 120 "$cli" -o "$stage/ember.lua" ||
+		curl -fsSL --connect-timeout 10 --max-time 120 "$RAW_CLI/main/packages/cli/ember.lua" -o "$stage/ember.lua" ||
 		die "could not fetch the CLI"
 }
+
+resolve_version
 
 if prebuilt; then
 	say "using the prebuilt release"
@@ -513,6 +516,7 @@ restart_steam() {
 		while steam_running && [ "$waited" -lt 20 ]; do
 			sleep 1
 			waited=$((waited + 1))
+			[ $((waited % 5)) -eq 0 ] && say "waiting for Steam to exit (${waited}s)..."
 		done
 		if steam_running; then
 			say "Steam did not exit; it picks up ember when you next start it"
@@ -632,5 +636,8 @@ printf '\n  library:  %s\n  cli:      %s\n  launcher: %s\n\n' \
 	"$DATA_DIR/ember-core.so" "$BIN_DIR/ember" "$BIN_DIR/steam-ember"
 printf '`steam` and the "Steam" entry still start the vanilla client.\n'
 printf 'Start the "Wired Steam" entry (or `steam-ember`) to play with ember.\n'
+if ! grep -q '^CloudRemote: *[^"[:space:]]' "${XDG_CONFIG_HOME:-$HOME/.config}/ember/config.yaml" 2>/dev/null; then
+	printf 'Cloud saves: run `ember cloud setup` to sync saves to a remote.\n'
+fi
 printf 'Undo with: %s | sh -s -- --uninstall\n' "$INSTALL_CMD"
 printf 'Then: ember doctor\n'

@@ -79,6 +79,9 @@ if [ -n "$installer_src" ] && [ -f "$installer_src/setup.sh" ]; then
 	do
 		if [ -f "$installer_src/tools/$lib" ]; then
 			install -m644 "$installer_src/tools/$lib" "$stage/tools/$lib"
+		elif [ "${EMBER_ALLOW_NO_INSTALLER:-0}" != "1" ]; then
+			printf 'error: %s/tools/%s is missing; refusing to package an incomplete installer\n' "$installer_src" "$lib" >&2
+			exit 1
 		fi
 	done
 	if [ -f "$installer_src/tools/ember-autoupdate.sh" ]; then
@@ -89,8 +92,12 @@ if [ -n "$installer_src" ] && [ -f "$installer_src/setup.sh" ]; then
 		install -m755 "$installer_src/ensure-desktop-coverage.sh" \
 			"$stage/ensure-desktop-coverage.sh"
 	fi
-else
+elif [ "${EMBER_ALLOW_NO_INSTALLER:-0}" = "1" ]; then
 	printf 'warning: no ember-core checkout; the archive will carry no installer\n' >&2
+else
+	printf 'error: no ember-core checkout (EMBER_CORE_SRC); refusing to package an archive with no installer\n' >&2
+	printf 'error: set EMBER_ALLOW_NO_INSTALLER=1 to override\n' >&2
+	exit 1
 fi
 
 # The DevTools client and the badge script the UI layer needs at runtime. The
