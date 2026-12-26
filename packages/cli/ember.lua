@@ -21,8 +21,17 @@ local function quoteArg(value)
 	return "'" .. tostring(value):gsub("'", "'\\''") .. "'"
 end
 
-local function isDir(path) return ok("test -d " .. quoteArg(path)) end
-local function isFile(path) return ok("test -f " .. quoteArg(path)) end
+local function pathKind(path)
+	local f = io.open(path, "r")
+	if not f then return nil end
+	local first, err = f:read(1)
+	f:close()
+	if first == nil and err ~= nil then return "dir" end
+	return "file"
+end
+
+local function isDir(path) return pathKind(path) == "dir" end
+local function isFile(path) return pathKind(path) == "file" end
 
 local function home()
 	return os.getenv("HOME") or error("HOME is not set")
@@ -37,12 +46,15 @@ local function scriptDir()
 	return dir or "."
 end
 
+local steamRootCache
 local function steamRoot()
+	if steamRootCache then return steamRootCache end
 	local h = home()
 	for _, candidate in ipairs({ h .. "/.steam/steam", h .. "/.local/share/Steam" }) do
-		if isDir(candidate .. "/config") then return candidate end
+		if isDir(candidate .. "/config") then steamRootCache = candidate; return candidate end
 	end
-	return h .. "/.local/share/Steam"
+	steamRootCache = h .. "/.local/share/Steam"
+	return steamRootCache
 end
 
 local function configDir()
@@ -287,27 +299,60 @@ end
 -- "steam", so a library mapped into a helper is mapped and inert: no log, no
 -- hooks, no marker. "Is the core in some pid's maps" is therefore the wrong
 -- question, and it is what made `ember status` and `ember doctor` disagree.
+local function procPids()
+	local pids = {}
+	for name in sh("ls -1 /proc 2>/dev/null"):gmatch("[^\n]+") do
+		if name:match("^%d+$") then table.insert(pids, name) end
+	end
+	table.sort(pids, function(a, b) return tonumber(a) < tonumber(b) end)
+	return pids
+end
+
+local function cmdlineOf(pid)
+	local raw = readFile("/proc/" .. pid .. "/cmdline")
+	if not raw then return "" end
+	return (raw:gsub(string.char(0), " "))
+end
+
+local function commOf(pid)
+	return trim(readFile("/proc/" .. pid .. "/comm") or "")
+end
+
+local function mapsCore(pid)
+	local maps = readFile("/proc/" .. pid .. "/maps")
+	if not maps then return nil end
+	return maps:match("(/[^%s]*ember%-core[^%s]*)")
+end
+
+local function environValue(pid, key)
+	local raw = readFile("/proc/" .. pid .. "/environ")
+	if not raw then return "" end
+	local pos = 1
+	while pos <= #raw do
+		local stop = raw:find(string.char(0), pos, true) or (#raw + 1)
+		local value = raw:sub(pos, stop - 1):match("^" .. key .. "=(.*)$")
+		if value then return value end
+		pos = stop + 1
+	end
+	return ""
+end
+
 local function steamProcesses()
 	local pids = {}
-	for pid in sh("pgrep -f 'steamrt64/stea[m]' 2>/dev/null"):gmatch("%d+") do
-		table.insert(pids, pid)
+	for _, pid in ipairs(procPids()) do
+		if cmdlineOf(pid):find("steamrt64/steam", 1, true) then
+			table.insert(pids, pid)
+		end
 	end
 
-	local function comm(pid)
-		return trim(sh("cat /proc/" .. pid .. "/comm 2>/dev/null"))
-	end
-	local function coreIn(pid)
-		local hit = trim(sh("grep -o '/[^ ]*ember-core[^ ]*' /proc/" .. pid .. "/maps 2>/dev/null | head -1"))
-		return hit ~= "" and hit or nil
-	end
-
-	local clientPid, clientSeen, helperCorePid, helperCorePath
+	local clientPid, clientSeen, helperCorePid, helperCorePath, clientCorePath
 	for _, pid in ipairs(pids) do
-		if comm(pid) == "steam" then
+		if commOf(pid) == "steam" then
 			clientSeen = true
-			if coreIn(pid) then clientPid = pid end
+			local hit = mapsCore(pid)
+			if hit then clientPid, clientCorePath = pid, hit end
 		elseif not helperCorePath then
-			local hit = coreIn(pid)
+			local hit = mapsCore(pid)
 			if hit then helperCorePid, helperCorePath = pid, hit end
 		end
 	end
@@ -318,8 +363,8 @@ local function steamProcesses()
 		clientPid = clientPid,
 		helperCorePid = helperCorePid,
 		helperCorePath = helperCorePath,
-		corePath = clientPid and coreIn(clientPid) or nil,
-		comm = comm,
+		corePath = clientCorePath,
+		comm = commOf,
 	}
 end
 
@@ -338,7 +383,7 @@ end
 
 local function sandboxFlavor(pids)
 	for _, pid in ipairs(pids or {}) do
-		local flavor = flavorOfCmdline(sh("tr '\\0' ' ' < /proc/" .. pid .. "/cmdline 2>/dev/null"))
+		local flavor = flavorOfCmdline(cmdlineOf(pid))
 		if flavor then return flavor end
 	end
 	return nil
@@ -355,9 +400,7 @@ local function buildFromLogText(text)
 end
 
 local function clientBuild()
-	local text = sh("grep -o 'steam_client_steamrt64 version [0-9]*' '"
-		.. steamRoot() .. "/logs/console-linux.txt' 2>/dev/null | tail -1")
-	return buildFromLogText(text)
+	return buildFromLogText(readFile(steamRoot() .. "/logs/console-linux.txt"))
 end
 
 -- Byte 5 of the ELF header (e_ident[4]) is the class: 01 = 32-bit, 02 =
@@ -375,7 +418,13 @@ local function classFromOd(out)
 end
 
 local function elfClass(path)
-	return classFromOd(sh("od -An -tx1 -N8 '" .. path .. "' 2>/dev/null"))
+	local f = io.open(path, "rb")
+	if not f then return nil end
+	local head = f:read(8) or ""
+	f:close()
+	local toks = {}
+	for byte in head:gmatch(".") do toks[#toks + 1] = string.format("%02x", byte:byte()) end
+	return classFromOd(table.concat(toks, " "))
 end
 
 -- The pattern verdict of an append-only log. An abort stays in the log
@@ -534,7 +583,7 @@ local function cloudRemotePath()
 	return prefix .. cloudRemoteFolder()
 end
 
-local function collectDoctor()
+local function collectDoctor(noNet)
 	local rows = {}
 	local group = "Client"
 	local function line(label, value, state)
@@ -622,7 +671,7 @@ local function collectDoctor()
 			-- Distinguish "never asked to load" from "asked and failed".
 			local audit = ""
 			for _, pid in ipairs(pids) do
-				audit = trim(sh("tr '\\0' '\\n' < /proc/" .. pid .. "/environ 2>/dev/null | sed -n 's/^LD_AUDIT=//p' | head -1"))
+				audit = environValue(pid, "LD_AUDIT")
 				if audit ~= "" then
 					break
 				end
@@ -673,8 +722,10 @@ local function collectDoctor()
 
 	local scripts = listFiles(stplugDir(), ".lua")
 	local apps, keys, pins = {}, {}, {}
+	local scans = {}
 	for _, name in ipairs(scripts) do
 		local sc = scanScript(stplugDir() .. "/" .. name)
+		scans[name] = sc
 		for id in pairs(sc.apps) do apps[id] = true end
 		for id in pairs(sc.keys) do keys[id] = true end
 		for id in pairs(sc.pins) do pins[id] = true end
@@ -705,7 +756,7 @@ local function collectDoctor()
 			-- An expired provider token otherwise reads as "cloud broken" only
 			-- when a push fails minutes later. Probe now; EMBER_DOCTOR_NO_NET=1
 			-- skips it for offline runs.
-			if os.getenv("EMBER_DOCTOR_NO_NET") ~= "1" then
+			if not noNet and os.getenv("EMBER_DOCTOR_NO_NET") ~= "1" then
 				local rc = trim(sh("timeout 5 rclone lsf " .. quoteArg(cloudRemotePath()) .. " >/dev/null 2>&1; echo $?"))
 				if rc == "0" then
 					line("cloud remote", "reachable", "ok")
@@ -728,7 +779,7 @@ local function collectDoctor()
 	local totalPins, missingPins = 0, 0
 	local missingByApp = {}
 	for _, name in ipairs(scripts) do
-		local sc = scanScript(stplugDir() .. "/" .. name)
+		local sc = scans[name]
 		local appMissing = 0
 		for depot, gid in pairs(sc.pinGid) do
 			totalPins = totalPins + 1
@@ -748,7 +799,7 @@ local function collectDoctor()
 	end
 
 	group = "Client"
-	local log = sh("cat " .. home() .. "/.ember.log 2>/dev/null | tr -d '\\0'")
+	local log = (readFile(home() .. "/.ember.log") or ""):gsub(string.char(0), "")
 	if log == "" then
 		-- setup() creates this log before it does anything else, so an empty
 		-- one with a client running means the core never initialised. It is
@@ -1076,20 +1127,20 @@ end
 -- back to the GitHub API for older releases that predate the manifest. Beta
 -- is the newest tag with a -beta suffix; GitHub's "latest" excludes those.
 local function latestStableRelease()
-	local body = sh("curl -fsSL https://github.com/axioncs/ember/releases/latest/download/ember-manifest.json 2>/dev/null")
+	local body = sh("curl -fsSL --connect-timeout 5 --max-time 15 https://github.com/axioncs/ember/releases/latest/download/ember-manifest.json 2>/dev/null")
 	local manifest = parseReleaseManifest(body)
 	if manifest then return manifest end
-	local api = sh("curl -fsSL https://api.github.com/repos/axioncs/ember/releases/latest 2>/dev/null")
+	local api = sh("curl -fsSL --connect-timeout 5 --max-time 15 https://api.github.com/repos/axioncs/ember/releases/latest 2>/dev/null")
 	local tag = api:match('"tag_name"%s*:%s*"([^"]+)"')
 	if tag then return { tag = tag, version = (tag:gsub("^v", "")), channel = "stable" } end
 	return nil
 end
 
 local function latestBetaRelease()
-	local body = sh("curl -fsSL 'https://api.github.com/repos/axioncs/ember/releases?per_page=20' 2>/dev/null")
+	local body = sh("curl -fsSL --connect-timeout 5 --max-time 15 'https://api.github.com/repos/axioncs/ember/releases?per_page=20' 2>/dev/null")
 	local tag = body:match('"tag_name"%s*:%s*"([^"]*%-beta[^"]*)"')
 	if not tag then return nil end
-	local manifestBody = sh("curl -fsSL 'https://github.com/axioncs/ember/releases/download/"
+	local manifestBody = sh("curl -fsSL --connect-timeout 5 --max-time 15 'https://github.com/axioncs/ember/releases/download/"
 		.. tag .. "/ember-manifest.json' 2>/dev/null")
 	local manifest = parseReleaseManifest(manifestBody)
 	if manifest then return manifest end
@@ -2562,9 +2613,11 @@ end
 
 local function webhelpers()
 	local helpers = {}
-	for pid in sh("pgrep -f 'steamwebhelpe[r]' 2>/dev/null"):gmatch("%d+") do
-		local cmdline = sh("tr '\\0' ' ' < /proc/" .. pid .. "/cmdline 2>/dev/null")
-		table.insert(helpers, { pid = pid, port = parseDebugPort(cmdline) })
+	for _, pid in ipairs(procPids()) do
+		local cmdline = cmdlineOf(pid)
+		if cmdline:find("steamwebhelper", 1, true) then
+			table.insert(helpers, { pid = pid, port = parseDebugPort(cmdline) })
+		end
 	end
 	return helpers
 end
@@ -2680,7 +2733,7 @@ local function evaluateFile(ws, path)
 	if captured then captured:close() end
 
 	local ran = ok(
-		("'%s' --ws '%s' --eval-file '%s' > '%s' 2>'%s'"):format(binary, ws, path, out, saved)
+		("'%s' --ws '%s' --eval-file '%s' --timeout-ms 5000 > '%s' 2>'%s'"):format(binary, ws, path, out, saved)
 	)
 	local text = trim(readFile(out) or "")
 	local err = trim(readFile(saved) or "")
@@ -3581,6 +3634,11 @@ var q=[];try{q=JSON.parse(localStorage.getItem('ember_queue')||'[]')}catch(e){}
 var take=q.slice(0,16);localStorage.setItem('ember_queue',JSON.stringify(q.slice(16)));return JSON.stringify(take)})()]], jsonString(token))
 end
 
+local function panelTickSource(token, dataJson)
+	return string.format([[(function(){if(window.__emberPanelToken!==%s)return "needfull";var push=%s;if(push&&window.__emberPush)window.__emberPush(push);try{localStorage.setItem("ember_host_token",%s)}catch(e){}var q=[];try{q=JSON.parse(localStorage.getItem('ember_queue')||'[]')}catch(e){}var take=q.slice(0,16);try{localStorage.setItem('ember_queue',JSON.stringify(q.slice(16)))}catch(e){}return JSON.stringify(take)})()]],
+		jsonString(token), dataJson or "null", jsonString(token))
+end
+
 local function panelResultSource(id, payload)
 	return string.format(
 		[[(function(){var m={};try{m=JSON.parse(localStorage.getItem('ember_results')||'{}')}catch(e){}
@@ -3596,25 +3654,73 @@ end
 
 -- Read-only data for the panel, pushed once per tick rather than requested
 -- through the page queue. Doctor and cloud are cached so the loop stays cheap.
-local panelCache = { at = 0, json = nil, release = nil, releaseStable = nil, releaseBeta = nil, releaseAt = 0, cloud = "", cloudAt = 0 }
+local panelCache = { at = 0, json = nil, doctor = nil, doctorAt = 0, releaseStable = nil, stableAt = 0, releaseBeta = nil, betaAt = 0, cloud = "", cloudAt = 0 }
+local panelJobs = {}
+
+local function panelJobStart(key, cmd)
+	if panelJobs[key] then return end
+	local tmp = configDir() .. "/.panel-" .. key .. ".tmp"
+	local fin = configDir() .. "/.panel-" .. key .. ".txt"
+	panelJobs[key] = { tmp = tmp, fin = fin, at = os.time() }
+	sh("rm -f " .. quoteArg(tmp) .. " " .. quoteArg(fin))
+	sh("( " .. cmd .. " > " .. quoteArg(tmp) .. " 2>&1; mv -f " .. quoteArg(tmp) .. " " .. quoteArg(fin) .. " ) >/dev/null 2>&1 &")
+end
+
+local function panelJobRead(key)
+	local job = panelJobs[key]
+	if not job then return nil end
+	local text = readFile(job.fin)
+	if text then panelJobs[key] = nil; return text end
+	if os.time() - job.at > 180 then panelJobs[key] = nil end
+	return nil
+end
+
 local function panelData(channel)
 	local now = os.time()
-	if now - panelCache.releaseAt > 300 then
-		panelCache.releaseStable = latestRelease("stable")
-		panelCache.releaseBeta = latestRelease("beta")
-		panelCache.release = channel == "beta" and panelCache.releaseBeta or panelCache.releaseStable
-		panelCache.releaseAt = now
+	local changed = false
+
+	local cloudNow = panelJobRead("cloud")
+	if cloudNow then panelCache.cloud = trim(cloudNow); panelCache.cloudAt = now; changed = true end
+	if not panelJobs.cloud and now - panelCache.cloudAt > 300 then
+		panelJobStart("cloud", "timeout 90 " .. quoteArg(selfCli()) .. " cloud status")
 	end
-	if now - panelCache.cloudAt > 30 then
-		panelCache.cloud = trim(sh("'" .. selfCli() .. "' cloud status 2>&1"))
-		panelCache.cloudAt = now
+
+	local stableBody = panelJobRead("stable")
+	if stableBody then
+		panelCache.releaseStable = parseReleaseManifest(stableBody)
+		if not panelCache.releaseStable then
+			local tag = stableBody:match('"tag_name"%s*:%s*"([^"]+)"')
+			if tag then panelCache.releaseStable = { tag = tag } end
+		end
+		panelCache.stableAt = now; changed = true
 	end
-	if not panelCache.json or now - panelCache.at > 5 then
+	if not panelJobs.stable and now - panelCache.stableAt > 300 then
+		panelJobStart("stable", "curl -fsSL --connect-timeout 5 --max-time 15 https://github.com/axioncs/ember/releases/latest/download/ember-manifest.json || curl -fsSL --connect-timeout 5 --max-time 15 https://api.github.com/repos/axioncs/ember/releases/latest")
+	end
+
+	local betaBody = panelJobRead("beta")
+	if betaBody then
+		local tag = betaBody:match('"tag_name"%s*:%s*"([^"]*%-beta[^"]*)"')
+		panelCache.releaseBeta = tag and { tag = tag } or nil
+		panelCache.betaAt = now; changed = true
+	end
+	if not panelJobs.beta and now - panelCache.betaAt > 300 then
+		panelJobStart("beta", "curl -fsSL --connect-timeout 5 --max-time 15 'https://api.github.com/repos/axioncs/ember/releases?per_page=20'")
+	end
+
+	if not panelCache.doctor or now - panelCache.doctorAt > 30 then
+		panelCache.doctor = doctorJson(collectDoctor(true))
+		panelCache.doctorAt = now
+		changed = true
+	end
+
+	if not panelCache.json or changed or now - panelCache.at > 5 then
+		local release = channel == "beta" and panelCache.releaseBeta or panelCache.releaseStable
 		panelCache.json = string.format(
 		'{"doctor":%s,"config":%s,"installed":%s,"latest":%s,"latestStable":%s,"latestBeta":%s,"channel":%s,"cloud":%s,"games":%s}',
-		doctorJson(collectDoctor()), encodeConfig(readConfigMap()),
+		panelCache.doctor, encodeConfig(readConfigMap()),
 		jsonString(installedVersion()),
-		jsonString(panelCache.release and panelCache.release.tag or ""),
+		jsonString(release and release.tag or ""),
 		jsonString(panelCache.releaseStable and panelCache.releaseStable.tag or ""),
 		jsonString(panelCache.releaseBeta and panelCache.releaseBeta.tag or ""),
 		jsonString(channel), jsonString(panelCache.cloud), gamesArrayJson())
@@ -3717,15 +3823,15 @@ local function cmdUIWatch(interval, quiet)
 	if not quiet then print("ember ui: watching store pages every " .. interval .. "s") end
 
 	local tiers = {}
+	local drawn = {}
+	local lastPushed, panelPushedOnce = nil, false
 	local underService = os.getenv("INVOCATION_ID") ~= nil and os.getenv("INVOCATION_ID") ~= ""
 	local seen_client, idle, gone = false, 0, 0
 	while true do
-		-- Started by the launcher, which runs before the client is up: give it a
-		-- grace window rather than exiting on the first empty check. Once seen,
-		-- a client restart is normal (Steam re-execs on updates), so wait for it
-		-- to return instead of ending the service.
-		if ok("pgrep -f 'steamrt64/stea[m]' >/dev/null 2>&1") then
-			if gone > 0 then agentLog("client returned") end
+		local tickStart = os.clock()
+		local clientUp = ok("pgrep -f 'steamrt64/stea[m]' >/dev/null 2>&1")
+		if clientUp then
+			if gone > 0 then agentLog("client returned"); drawn = {}; lastPushed, panelPushedOnce = nil, false end
 			seen_client = true
 			idle, gone = 0, 0
 		elseif seen_client then
@@ -3737,42 +3843,57 @@ local function cmdUIWatch(interval, quiet)
 			if watchExpired(seen_client, idle * interval, gone * interval, underService) then break end
 		end
 
-		-- Resolved every tick: the contract is republished with a new port each
-		-- time the client starts, so caching it here outlives the endpoint.
-		local port = cdpEndpoint()
-		local body = sh(("curl -sS --max-time 2 'http://127.0.0.1:%d/json/list' 2>/dev/null"):format(port))
-		for _, target in ipairs(parseTargets(body)) do
-			local appid = (target.url or ""):match("^https://store%.steampowered%.com/app/(%d+)")
-			if appid and target.ws then
-				local cached = tiers[appid]
-				if not cached then
-					local seen, json = protondbTier(appid)
-					cached = { json = json, tier = seen }
-					tiers[appid] = cached
-				end
-				local source = buildBadgeSource(asset, appid, cached.json)
-				if source then
-					local result = evaluateSource(target.ws, source)
-					if result and not result:match("^keep") and not quiet then
-						print(("app %s: %s"):format(appid, result))
+		if clientUp then
+			local port = cdpEndpoint()
+			local body = sh(("curl -sS --max-time 2 'http://127.0.0.1:%d/json/list' 2>/dev/null"):format(port))
+			local targets = parseTargets(body)
+
+			if panelSource then
+				for _, target in ipairs(targets) do
+					if target.title == "Steam" and target.ws then
+						local data = panelData(channel)
+						local pushData = data ~= lastPushed and data or nil
+						local queued = evaluateSource(target.ws, panelTickSource(token, pushData))
+						if queued == "needfull" then
+							evaluateSource(target.ws, panelSource)
+							queued = evaluateSource(target.ws, panelTickSource(token, data))
+						end
+						if queued and queued ~= "needfull" then
+							lastPushed = data
+							if not panelPushedOnce then panelPushedOnce = true; agentLog("panel first push") end
+						end
+						if queued and queued ~= "" and queued ~= "[]" and queued ~= "needfull" then
+							for _, object in ipairs(splitQueueObjects(queued)) do
+								local id = panelField(object, "id")
+								local fn = panelField(object, "fn")
+								if id and panelField(object, "token") == token then
+									local payload = handlePanelCommand(fn, object, channel)
+									evaluateSource(target.ws, panelResultSource(id, payload))
+								end
+							end
+						end
 					end
 				end
 			end
-		end
 
-		if panelSource then
-			for _, target in ipairs(parseTargets(body)) do
-				if target.title == "Steam" and target.ws then
-					evaluateSource(target.ws, panelSource)
-					evaluateSource(target.ws, "window.__emberPush(" .. panelData(channel) .. ")")
-					local queued = evaluateSource(target.ws, panelQueueSource(token))
-					if queued and queued ~= "" and queued ~= "[]" then
-						for _, object in ipairs(splitQueueObjects(queued)) do
-							local id = panelField(object, "id")
-							local fn = panelField(object, "fn")
-							if id and panelField(object, "token") == token then
-								local payload = handlePanelCommand(fn, object, channel)
-								evaluateSource(target.ws, panelResultSource(id, payload))
+			for _, target in ipairs(targets) do
+				local appid = (target.url or ""):match("^https://store%.steampowered%.com/app/(%d+)")
+				if appid and target.ws then
+					local cached = tiers[appid]
+					if not cached then
+						local seen, json = protondbTier(appid)
+						cached = { json = json, tier = seen }
+						tiers[appid] = cached
+					end
+					local key = target.ws .. "|" .. (target.url or "") .. "|" .. appid .. "|" .. (cached.tier or "")
+					local drawnAt = drawn[key]
+					if not drawnAt or os.time() - drawnAt > 60 then
+						local source = buildBadgeSource(asset, appid, cached.json)
+						if source then
+							local result = evaluateSource(target.ws, source)
+							if result and (result:match("^keep") or result:match("^ok")) then drawn[key] = os.time() end
+							if result and not result:match("^keep") and not quiet then
+								print(("app %s: %s"):format(appid, result))
 							end
 						end
 					end
@@ -3780,7 +3901,10 @@ local function cmdUIWatch(interval, quiet)
 			end
 		end
 
-		os.execute("sleep " .. interval)
+		local elapsed = os.clock() - tickStart
+		if elapsed > 5 then agentLog(string.format("slow tick %.1fs", elapsed)) end
+		local remaining = interval - elapsed
+		if remaining > 0 then os.execute(("sleep %.2f"):format(remaining)) end
 	end
 
 	releaseAgent(lock)
@@ -3902,6 +4026,8 @@ if os.getenv("EMBER_CLI_LIBRARY_ONLY") then
 		panel_command = handlePanelCommand,
 		panel_queue_split = splitQueueObjects,
 		watch_expired = watchExpired,
+		panel_data = panelData,
+		panel_tick_source = panelTickSource,
 	}
 end
 
