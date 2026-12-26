@@ -71,6 +71,11 @@ case "$1" in
       *) exit 1 ;;
     esac
     ;;
+  copy)
+    mkdir -p "$3/710463858/504230"
+    printf '%s\n' '7' > "$3/710463858/504230/cn"
+    printf 'sha-c\t9\t999999999\tsaveC\n' > "$3/710463858/504230/manifest"
+    ;;
   sync)
     if [ "${2:-}" = "--dry-run" ]; then
       if [ "${EMBER_STUB_PLAN_FIRST_OK:-}" = "1" ]; then

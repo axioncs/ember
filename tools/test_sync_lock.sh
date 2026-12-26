@@ -33,6 +33,11 @@ case "$1" in
       *) exit 1 ;;
     esac
     ;;
+  copy)
+    mkdir -p "$3/710463858/504230"
+    printf '7\n' > "$3/710463858/504230/cn"
+    printf 'sha-a\t10\t1000000000\tsaveA\n' > "$3/710463858/504230/manifest"
+    ;;
   sync)
     # The confirmation flow plans with a dry-run first; only the real sync
     # belongs in the log. With timing enabled, log entry/exit around a hold

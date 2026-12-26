@@ -43,6 +43,11 @@ case "\$1" in
       *) exit 1 ;;
     esac
     ;;
+  copy)
+    mkdir -p "\$3/710463858/504230"
+    cp "$remote/cn" "\$3/710463858/504230/cn"
+    cp "$remote/manifest" "\$3/710463858/504230/manifest"
+    ;;
   sync)
     echo synced > "$work/synced"
     ;;

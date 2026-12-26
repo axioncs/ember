@@ -1520,20 +1520,6 @@ local function cloudReady(needStore)
 	return true
 end
 
--- Account ids of the saves in a directory tree. Both layouts are recognised:
--- ember's <account>/<app>/ and the per-account folders another save-sync tool
--- leaves behind, so a collision is caught either way.
-local function cloudAccountsAt(path)
-	local found = {}
-	local listing = trim(sh("rclone lsf --dirs-only " .. quoteArg(path) .. " 2>/dev/null"))
-	for name in listing:gmatch("([^\n]+)") do
-		local id = (name:gsub("/$", ""))
-		if id:match("^%d+$") then table.insert(found, id) end
-	end
-	table.sort(found)
-	return found
-end
-
 -- Change numbers are per (account, app). A plain rclone sync makes one side
 -- identical to the other, including a *lower* `cn` when the other machine has
 -- already published a newer batch. Compare before syncing; the core's own
@@ -1557,22 +1543,6 @@ local function cloudCNMapLocal()
 	return map
 end
 
-local function cloudCNMapRemote(dst)
-	local map = {}
-	local listing = trim(sh("rclone lsf -R --files-only --format p " .. quoteArg(dst) .. " 2>/dev/null"))
-	local keys = {}
-	for line in listing:gmatch("([^\n]+)") do
-		local account, app = line:match("^(%d+)/(%d+)/cn$")
-		if account then table.insert(keys, account .. "/" .. app) end
-	end
-	table.sort(keys)
-	for _, key in ipairs(keys) do
-		local raw = trim(sh("rclone cat " .. quoteArg(dst .. key .. "/cn") .. " 2>/dev/null"))
-		local n = raw:match("^%d+$")
-		map[key] = tonumber(n or "0") or 0
-	end
-	return map
-end
 
 -- Pure so it can be tested without rclone: only apps present on both sides can
 -- regress. The direction names the side that would be overwritten.
@@ -1630,6 +1600,52 @@ local function cloudDivergences(localMap, remoteMap, localCN, remoteCN)
 	return bad
 end
 
+local function cloudRemoteSnapshot(dst)
+	local wrapped = sh("rclone lsf -R --files-only --format p " .. quoteArg(dst) .. " 2>&1; echo EMBER-EXIT:$?")
+	local rc = tonumber(wrapped:match("EMBER%-EXIT:(%d+)%s*$") or "")
+	local listing = wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")
+	local function tailLines(text, count)
+		local lines = {}
+		for line in text:gmatch("[^\n]+") do table.insert(lines, line) end
+		local kept = {}
+		for i = math.max(1, #lines - count + 1), #lines do table.insert(kept, lines[i]) end
+		return table.concat(kept, "; ")
+	end
+	if not rc or rc ~= 0 then
+		return nil, "could not list the remote " .. dst .. ": " .. tailLines(listing, 3)
+	end
+	local accounts, keys, seenKey = {}, {}, {}
+	for line in listing:gmatch("[^\n]+") do
+		local account = line:match("^(%d+)/")
+		if account then accounts[account] = true end
+		local a, app = line:match("^(%d+)/(%d+)/cn$")
+		if a then
+			local key = a .. "/" .. app
+			if not seenKey[key] then seenKey[key] = true; table.insert(keys, key) end
+		end
+	end
+	table.sort(keys)
+	local snap = { accounts = accounts, keys = keys, cn = {}, manifest = {} }
+	if #keys == 0 then return snap end
+	local tmp = trim(sh("mktemp -d"))
+	if tmp == "" then return nil, "could not create a temporary directory to read the remote snapshot" end
+	local copied = sh("rclone copy " .. quoteArg(dst) .. " " .. quoteArg(tmp) .. " --include '*/cn' --include '*/manifest' 2>&1; echo EMBER-EXIT:$?")
+	local copyRc = tonumber(copied:match("EMBER%-EXIT:(%d+)%s*$") or "")
+	if not copyRc or copyRc ~= 0 then
+		ok("rm -rf " .. quoteArg(tmp))
+		return nil, "could not read the remote change numbers: " .. tailLines(copied:gsub("EMBER%-EXIT:%d+%s*$", ""), 3)
+	end
+	for _, key in ipairs(keys) do
+		local cnRaw = readFile(tmp .. "/" .. key .. "/cn")
+		local manifestRaw = readFile(tmp .. "/" .. key .. "/manifest") or ""
+		local cn = tonumber(trim(cnRaw or ""):match("^%d+$") or "0") or 0
+		snap.cn[key] = cn
+		snap.manifest[key] = { cn = cn, manifest = parseCloudManifest(manifestRaw), raw = manifestRaw }
+	end
+	ok("rm -rf " .. quoteArg(tmp))
+	return snap
+end
+
 local function cloudSnapshotLocal()
 	local out = {}
 	local root = cloudRoot()
@@ -1652,24 +1668,9 @@ local function cloudSnapshotLocal()
 end
 
 local function cloudSnapshotRemote(dst)
-	local out = {}
-	local listing = trim(sh("rclone lsf -R --files-only --format p " .. quoteArg(dst) .. " 2>/dev/null"))
-	local keys = {}
-	for line in listing:gmatch("([^\n]+)") do
-		local account, app = line:match("^(%d+)/(%d+)/cn$")
-		if account then table.insert(keys, account .. "/" .. app) end
-	end
-	table.sort(keys)
-	for _, key in ipairs(keys) do
-		local raw = trim(sh("rclone cat " .. quoteArg(dst .. key .. "/cn") .. " 2>/dev/null"))
-		local manifestRaw = sh("rclone cat " .. quoteArg(dst .. key .. "/manifest") .. " 2>/dev/null")
-		out[key] = {
-			cn = tonumber(raw:match("^%d+$") or "0") or 0,
-			manifest = parseCloudManifest(manifestRaw),
-			raw = manifestRaw,
-		}
-	end
-	return out
+	local snap, err = cloudRemoteSnapshot(dst)
+	if not snap then return {}, err end
+	return snap.manifest
 end
 
 local function conflictsDir(account, app)
@@ -1945,40 +1946,42 @@ end
 -- writing their own explanations to stderr.
 local function cloudPushGuards(dst)
 	if not cloudReady(true) then return false end
+	io.stderr:write("ember cloud: checking the remote...\n")
+
+	local snap, snapErr = cloudRemoteSnapshot(dst)
+	if not snap then
+		io.stderr:write("ember: " .. snapErr .. "\n")
+		io.stderr:write("ember: refusing to push without a readable remote snapshot\n")
+		return false
+	end
 
 	-- sync makes the remote match the local store, so anything already there
 	-- that ember did not put there is deleted. Refuse when the remote belongs to
 	-- a different account: that is either someone else's saves or another
 	-- tool's, and neither is recoverable.
-	local remote = cloudAccountsAt(dst)
-	if #remote > 0 then
-		local localIds = {}
-		for account in sh("ls -1 '" .. cloudRoot() .. "' 2>/dev/null"):gmatch("([^\n]+)") do
-			if account:match("^%d+$") then table.insert(localIds, account) end
-		end
-		local mine = {}
-		for _, id in ipairs(localIds) do mine[id] = true end
-
-		local foreign = {}
-		for _, id in ipairs(remote) do
-			if not mine[id] then table.insert(foreign, id) end
-		end
-
-		if #foreign > 0 then
-			io.stderr:write("ember: " .. dst .. " holds saves for another account: " ..
-				table.concat(foreign, ", ") .. "\n")
-			io.stderr:write("ember: pushing would delete them, because sync makes the remote\n")
-			io.stderr:write("ember: match this machine. Move them aside first:\n")
-			io.stderr:write("ember:   rclone move " .. dst .. " " .. dst .. "old\n")
-			io.stderr:write("ember: or set CloudFolder to an empty folder of its own.\n")
-			return false
-		end
+	local mine = {}
+	for account in sh("ls -1 '" .. cloudRoot() .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+		if account:match("^%d+$") then mine[account] = true end
 	end
-
-	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(dst), "push"), "push") then
+	local foreign = {}
+	for id in pairs(snap.accounts) do
+		if not mine[id] then table.insert(foreign, id) end
+	end
+	table.sort(foreign)
+	if #foreign > 0 then
+		io.stderr:write("ember: " .. dst .. " holds saves for another account: " ..
+			table.concat(foreign, ", ") .. "\n")
+		io.stderr:write("ember: pushing would delete them, because sync makes the remote\n")
+		io.stderr:write("ember: match this machine. Move them aside first:\n")
+		io.stderr:write("ember:   rclone move " .. dst .. " " .. dst .. "old\n")
+		io.stderr:write("ember: or set CloudFolder to an empty folder of its own.\n")
 		return false
 	end
-	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), cloudSnapshotRemote(dst))) then
+
+	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), snap.cn, "push"), "push") then
+		return false
+	end
+	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), snap.manifest)) then
 		return false
 	end
 	return true
@@ -1986,10 +1989,17 @@ end
 
 local function cloudPullGuards(src)
 	if not cloudReady(false) then return false end
-	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), cloudCNMapRemote(src), "pull"), "pull") then
+	io.stderr:write("ember cloud: checking the remote...\n")
+	local snap, snapErr = cloudRemoteSnapshot(src)
+	if not snap then
+		io.stderr:write("ember: " .. snapErr .. "\n")
+		io.stderr:write("ember: refusing to pull without a readable remote snapshot\n")
 		return false
 	end
-	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), cloudSnapshotRemote(src))) then
+	if refuseCNRegression(cnRegressions(cloudCNMapLocal(), snap.cn, "pull"), "pull") then
+		return false
+	end
+	if refuseDivergence(unresolvedDivergences(cloudSnapshotLocal(), snap.manifest)) then
 		return false
 	end
 	return true
@@ -2017,7 +2027,7 @@ local function syncPlan(src, dst)
 	local function diagnostic(text)
 		if text == "" then return "" end
 		if #text <= 800 then return ": " .. text end
-		return ": " .. text:sub(1, 800) .. " ..."
+		return ": ...(truncated)... " .. text:sub(-800)
 	end
 	if not rcText or tonumber(rcText) ~= 0 then
 		return nil, "sync planning failed (rclone exit " .. (rcText or "?") .. ")" .. diagnostic(full)
@@ -2125,6 +2135,8 @@ local function cmdCloudPush(opt)
 	opt = opt or {}
 	local src, dst = cloudRoot() .. "/", cloudRemotePath() .. "/"
 	if not cloudPushGuards(dst) then return 1 end
+	print("planning sync...")
+	io.stdout:flush()
 	local plan, planErr = syncPlan(src, dst)
 	if not plan then
 		io.stderr:write("ember: " .. planErr .. "\n")
@@ -2155,6 +2167,8 @@ local function cmdCloudPull(opt)
 	opt = opt or {}
 	local src, dst = cloudRemotePath() .. "/", cloudRoot() .. "/"
 	if not cloudPullGuards(src) then return 1 end
+	print("planning sync...")
+	io.stdout:flush()
 	local plan, planErr = syncPlan(src, dst)
 	if not plan then
 		io.stderr:write("ember: " .. planErr .. "\n")
@@ -2239,16 +2253,26 @@ local function cmdCloudStatus()
 		return 0
 	end
 	local dst = cloudRemotePath() .. "/"
-	-- -R: lsf is non-recursive by default, and the store is account/app/blobs.
-	local listing = trim(sh("rclone lsf -R --files-only --format sp " .. quoteArg(dst) .. " 2>/dev/null"))
+	io.stdout:flush()
+	local wrapped = sh("rclone lsf -R --files-only --format sp " .. quoteArg(dst) .. " 2>&1; echo EMBER-EXIT:$?")
+	local listRc = tonumber(wrapped:match("EMBER%-EXIT:(%d+)%s*$") or "")
+	local listing = wrapped:gsub("EMBER%-EXIT:%d+%s*$", "")
+	if not listRc or listRc ~= 0 then
+		local tail = {}
+		for line in listing:gmatch("[^\n]+") do table.insert(tail, line) end
+		local shown = {}
+		for i = math.max(1, #tail - 2), #tail do table.insert(shown, tail[i]) end
+		print(string.format("  remote:      %s (%s) unreachable: %s", remote, dst, table.concat(shown, "; ")))
+		return 0
+	end
 	local remoteCount, remoteBytes = 0, 0
+	local remoteAccounts = {}
 	if listing ~= "" then
 		for line in listing:gmatch("([^\n]+)") do
-			-- `--format sp` separates the two fields with ';'.
 			local size = line:match("^([%d]+);")
 			local relPath = line:match("^%d+;(.*)$") or ""
-			-- Excluding the ludusavi trees here too keeps both sides of the
-			-- local-vs-remote comparison alike.
+			local account = relPath:match("^(%d+)/")
+			if account then remoteAccounts[account] = true end
 			if size and not relPath:match("^ludusavi[/%-]") then
 				remoteBytes = remoteBytes + tonumber(size)
 				remoteCount = remoteCount + 1
@@ -2256,25 +2280,20 @@ local function cmdCloudStatus()
 		end
 	end
 	if remoteCount == 0 then
-		print(string.format("  remote:      %s (%s) empty or unreachable", remote, dst))
+		print(string.format("  remote:      %s (%s) empty", remote, dst))
 	else
 		print(string.format("  remote:      %s (%s), %d blob(s)", remote, dst, remoteCount))
 		print(string.format("  compare:     %s local, %s remote", humanSize(bytes), humanSize(remoteBytes)))
 
-		-- A count gap this large is almost never "this machine is behind": it
-		-- means the folder holds saves for another account, or another tool's
-		-- data. Say so here, because push would delete it.
-		-- Any account folder up here that this machine does not have is data
-		-- ember did not write, and sync would delete it. Check unconditionally:
-		-- a count gap is a hint, the account id is the proof.
-		local foreign = {}
-		for _, id in ipairs(cloudAccountsAt(dst)) do
-			local mine = false
-			for account in sh("ls -1 '" .. cloudRoot() .. "' 2>/dev/null"):gmatch("([^\n]+)") do
-				if account == id then mine = true end
-			end
-			if not mine then table.insert(foreign, id) end
+		local mine = {}
+		for account in sh("ls -1 '" .. cloudRoot() .. "' 2>/dev/null"):gmatch("([^\n]+)") do
+			mine[account] = true
 		end
+		local foreign = {}
+		for id in pairs(remoteAccounts) do
+			if not mine[id] then table.insert(foreign, id) end
+		end
+		table.sort(foreign)
 		if #foreign > 0 then
 			print(string.format("  WARNING:     holds saves for another account (%s)",
 				table.concat(foreign, ", ")))
@@ -2287,7 +2306,12 @@ end
 local function cmdCloudConflicts()
 	if not cloudReady(false) then return 1 end
 	local dst = cloudRemotePath() .. "/"
-	local localSnap, remoteSnap = cloudSnapshotLocal(), cloudSnapshotRemote(dst)
+	local localSnap = cloudSnapshotLocal()
+	local remoteSnap, remoteErr = cloudSnapshotRemote(dst)
+	if remoteErr then
+		io.stderr:write("ember: " .. remoteErr .. "\n")
+		return 1
+	end
 	local rows = {}
 
 	for key, left in pairs(localSnap) do
@@ -2336,7 +2360,12 @@ local function cmdCloudResolve(target, choice)
 
 	local dst = cloudRemotePath() .. "/"
 	local key = account .. "/" .. app
-	local localSnap, remoteSnap = cloudSnapshotLocal(), cloudSnapshotRemote(dst)
+	local localSnap = cloudSnapshotLocal()
+	local remoteSnap, remoteErr = cloudSnapshotRemote(dst)
+	if remoteErr then
+		io.stderr:write("ember: " .. remoteErr .. "\n")
+		return 1
+	end
 	local left, right = localSnap[key], remoteSnap[key]
 	if not left or not right then
 		io.stderr:write("ember: no divergent saves for " .. key .. "\n")
