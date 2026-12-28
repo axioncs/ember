@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.10.3
+
+A game added mid-session could be permanently invisible in the library.
+The prepared-base publication cleared its live-appinfo request list, so
+the client never fetched the app into its own appinfo shards; boot then
+skipped the request too because the ember cache already existed. The
+import logged `Unlocked` and doctor stayed green while Steam never
+rendered the game. Prepared-base publication now requests the base,
+cold publication requests ready added bases alongside cache-missing
+ones, and the authoritative filter that suppressed both is gone.
+
 ## v0.10.2
 
 One fix from the v0.10.1 boot log: the missing-config-key line (demoted from
